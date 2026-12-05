@@ -3,6 +3,7 @@ import Login from "./components/Login";
 import MenuPrincipal from "./components/MenuPrincipal";
 import GestionEgresos from "./components/GestionEgresos";
 import CorteCaja from "./forms/CorteCaja";
+import EgresoEditar from "./forms/EgresoEditar";
 import EgresoUnificado from "./forms/EgresoUnificado";
 import EgresosEfectivo from "./forms/EgresosEfectivo";
 import EgresosBancos from "./forms/EgresosBancos";
@@ -35,8 +36,8 @@ function updateBusiness(url,user){
   if(membership&&canRoute(route,membership.rol))sessionStorage.setItem(selectedBusiness,String(membership.negocio_id));
   else sessionStorage.removeItem(selectedBusiness);
 }
-const formParents={caja_nuevo:'caja',caja_editar:'caja',egresos_nuevo:'egresos',egresos_caja:'egresos',egresos_bancos:'egresos',egresos_banca:'egresos',aprobaciones_nomina:'nomina',historial_nomina:'nomina'};
-const labels={inicio:'Administración',caja:'Cortes de caja',caja_nuevo:'Nuevo corte',caja_editar:'Editar corte',egresos:'Egresos',egresos_nuevo:'Registrar egreso',egresos_caja:'Efectivo',egresos_bancos:'Banco',egresos_banca:'Banca',nomina:'Nómina',aprobaciones_nomina:'Aprobaciones de nómina',historial_nomina:'Historial de nómina',empleados:'Empleados',puestos:'Puestos',catalogo:'Catálogos',inversiones_socios:'Adelantos de socios',cambio_divisas:'Cambio de divisas',resumen:'Resumen',explorar:'Explorar movimientos',graficas:'Constructor',borderbro:'BorderBro'};
+const formParents={caja_nuevo:'caja',caja_editar:'caja',egresos_editar:'egresos',egresos_nuevo:'egresos',egresos_caja:'egresos',egresos_bancos:'egresos',egresos_banca:'egresos',aprobaciones_nomina:'nomina',historial_nomina:'nomina'};
+const labels={inicio:'Administración',caja:'Cortes de caja',caja_nuevo:'Nuevo corte',caja_editar:'Editar corte',egresos:'Egresos',egresos_editar:'Editar egreso',egresos_nuevo:'Registrar egreso',egresos_caja:'Efectivo',egresos_bancos:'Banco',egresos_banca:'Banca',nomina:'Nómina',aprobaciones_nomina:'Aprobaciones de nómina',historial_nomina:'Historial de nómina',empleados:'Empleados',puestos:'Puestos',catalogo:'Catálogos',inversiones_socios:'Adelantos de socios',cambio_divisas:'Cambio de divisas',resumen:'Resumen',explorar:'Explorar movimientos',graficas:'Constructor',borderbro:'BorderBro'};
 function AppContent() {
   const {syncApp,setPrivacy:setChatPrivacy}=useBosseBorderBroActions();
   const [url,setUrl]=useState(currentURL);
@@ -173,6 +174,7 @@ const confirmar=useCallback(()=>{
     case 'caja_nuevo': content=<CorteCaja {...common}/>;break;
     case 'caja_editar': content=<CorteCaja {...common} corteEditando={{id:route.cutId}} modoEdicion={true}/>;break;
     case 'egresos': content=<GestionEgresos {...common} onSeleccionarTipo={seleccionarFormulario}/>;break;
+    case 'egresos_editar': content=<EgresoEditar key={`${negocioId}:${route.expenseId}`} {...common} id={route.expenseId} onGuardado={()=>navigate(adminPath(negocioId,'egresos'),{replace:true,force:true})}/>;break;
     case 'egresos_nuevo': content=<EgresoUnificado {...common}/>;break;
     case 'egresos_caja': content=<EgresosEfectivo {...common}/>;break;
     case 'egresos_bancos': content=<EgresosBancos {...common}/>;break;

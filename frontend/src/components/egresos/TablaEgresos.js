@@ -1,3 +1,4 @@
+import OperationalTable from "../OperationalTable";
 import React from "react";
 
 function TablaEgresos({
@@ -88,7 +89,7 @@ function TablaEgresos({
   }
 
   return (
-    <div
+    <OperationalTable label="egresos"
       style={{
         overflowX: "auto",
         border: "1px solid #e5e5e5",
@@ -290,7 +291,7 @@ function TablaEgresos({
           })}
         </tbody>
       </table>
-    </div>
+    </OperationalTable>
   );
 }
 

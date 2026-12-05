@@ -1,3 +1,4 @@
+import {expenseDate,initialCatalog,editCatalogIds,amountsForEdit,saveExpenseEdit,cutReference,duplicateKeyChanged} from '../utils/expenseEdit';
 import {notify,useSaveGuard,markFormSaved} from '../utils/borderUX';
 import EgresoFechaAplicacion from '../components/EgresoFechaAplicacion';
 import SugerenciasCapturaEgreso from '../components/SugerenciasCapturaEgreso';
@@ -17,22 +18,24 @@ function EgresosBanca({
   usuarioId,
   negocioId,
   rol,
-  onVolver, medioPagoControl
+  onVolver, medioPagoControl, egresoEditando=null, onGuardado
 }) {
 
-  const [fechaEgreso, setFechaEgreso] = useState("");
+  const [fechaEgreso, setFechaEgreso] = useState(expenseDate(egresoEditando?.fecha));
   const {busy:guardando,begin,end}=useSaveGuard();
 
-  const [montoEgreso, setMontoEgreso] = useState("");
-  const [categoriaEgreso, setCategoriaEgreso] = useState("");
-  const [conceptoEgreso, setConceptoEgreso] = useState("");
-  const [beneficiarioEgreso, setBeneficiarioEgreso] = useState("");
-  const [solicitudProveedorId,setSolicitudProveedorId] = useState(null);
+  const [montoEgreso, setMontoEgreso] = useState(String(egresoEditando?.monto_original ?? egresoEditando?.monto_mxn ?? ""));
+  const [categoriaEgreso, setCategoriaEgreso] = useState(egresoEditando?.categoria || "");
+  const [conceptoEgreso, setConceptoEgreso] = useState(egresoEditando?.concepto || "");
+  const [beneficiarioEgreso, setBeneficiarioEgreso] = useState(egresoEditando?.proveedor || "");
+  const [solicitudProveedorId,setSolicitudProveedorId] = useState(egresoEditando?.solicitud_proveedor_id || null);
   const [conceptosAprobados, setConceptosAprobados] = useState([]);
   const [selectorVersion, setSelectorVersion] = useState(0);
   const semanaAplicacion=financialWeek(fechaEgreso);
   const [bancoOrigen, setBancoOrigen] = useState("Kueski");
-  const [referencia, setReferencia] = useState("");
+  const [referencia, setReferencia] = useState(egresoEditando?.referencia || "");
+  const [divisaEgreso,setDivisaEgreso]=useState(String(egresoEditando?.divisa || "MXN").toUpperCase());
+  const [tcEgreso,setTcEgreso]=useState(Number(egresoEditando?.tipo_cambio || 1));
   const [fotosEgreso, setFotosEgreso] = useState([]);
   const [proveedoresExistentes, setProveedoresExistentes] = useState([]);
 const [categoriasExistentes, setCategoriasExistentes] = useState([]);
@@ -53,7 +56,7 @@ const puedeAgregarCategoria = ["contador", "gobernador"].includes(
       const resultado = await respuesta.json();
 
       if (resultado.success) {
-        setProveedoresExistentes(resultado.proveedores);
+        setProveedoresExistentes(initialCatalog(resultado.proveedores||[],egresoEditando,"proveedor_id","proveedor"));
       }
 
     } catch (error) {
@@ -72,7 +75,7 @@ const puedeAgregarCategoria = ["contador", "gobernador"].includes(
       const resultado = await respuesta.json();
 
       if (resultado.success) {
-        setCategoriasExistentes(resultado.categorias);
+        setCategoriasExistentes(initialCatalog(resultado.categorias||[],egresoEditando,"categoria_id","categoria"));
       }
 
     } catch (error) {
@@ -84,7 +87,7 @@ const puedeAgregarCategoria = ["contador", "gobernador"].includes(
   cargarCategorias();
 
 
-}, [negocioId]);
+}, [negocioId,egresoEditando]);
 
  const agregarCategoria = async () => {
   const nueva = prompt("Nombre de la nueva categoría:");
@@ -174,6 +177,22 @@ const limpiarFormulario = () => {
   }
 
   
+
+  if (egresoEditando) {
+    if (!window.confirm(`¿Guardar los cambios del egreso #${egresoEditando.id}?`)) return;
+    if (!begin()) return;
+    try {
+      const ids=editCatalogIds(egresoEditando,categoriasExistentes,proveedoresExistentes,categoriaEgreso,beneficiarioEgreso,solicitudProveedorId);
+      const amounts=amountsForEdit(egresoEditando,divisaEgreso,tcEgreso,montoEgreso);
+      const duplicados_confirmados=duplicateKeyChanged(egresoEditando,fechaEgreso,ids,amounts.monto_mxn)?await confirmDuplicateExpense({negocio_id:negocioId,fecha:fechaEgreso,...ids,monto_mxn:amounts.monto_mxn,excluir_id:egresoEditando.id}):[];
+      if(duplicados_confirmados===null)return;
+      await saveExpenseEdit(egresoEditando,{...ids,...amounts,fecha:fechaEgreso,concepto:conceptoEgreso,referencia:cutReference(egresoEditando.referencia)?egresoEditando.referencia:referencia.trim()||null,duplicados_confirmados},fotosEgreso);
+      markFormSaved();
+      notify('Egreso actualizado correctamente.','success');
+      onGuardado?.();
+    }catch(error){notify('No se pudo actualizar: '+error.message,'error');}finally{end();}
+    return;
+  }
 
     const confirmar = window.confirm(`
 ¿REGISTRAR ESTE EGRESO DE PLATAFORMA?
@@ -317,7 +336,7 @@ window.dispatchEvent(new Event("egresoActualizado"));
   };
 
   return (
-    <EgresoCapturaUnificada guardando={guardando}
+    <EgresoCapturaUnificada guardando={guardando} egresoEditando={egresoEditando}
       tipo="Plataforma" usuario={usuarioActivo} onVolver={onVolver} medioPagoControl={medioPagoControl}
       basicos={(<>
       <div className="eg2-grid-basicos">
@@ -389,7 +408,7 @@ window.dispatchEvent(new Event("egresoActualizado"));
           <label htmlFor="eg2-referencia">REFERENCIA / FOLIO DE PLATAFORMA (OPCIONAL)</label>
           <input id="eg2-referencia" type="text" maxLength={250}
             placeholder="Escribe la referencia de la operación"
-            value={referencia} onChange={e=>setReferencia(e.target.value)}
+            value={referencia} readOnly={cutReference(egresoEditando?.referencia)} onChange={e=>setReferencia(e.target.value)}
             style={{...estilos.input,width:'100%'}} />
         </div>
       </div>
@@ -416,17 +435,18 @@ window.dispatchEvent(new Event("egresoActualizado"));
           onWheel={e=>e.currentTarget.blur()}
           style={{...estilos.input,width:'100%',border:0,background:'transparent'}} />
       </div>
-      <small>MXN · Pesos mexicanos</small>
+      {egresoEditando?<div className="eg2-campo"><label htmlFor="eg2-divisa-edicion">DIVISA</label><select id="eg2-divisa-edicion" value={divisaEgreso} onChange={e=>setDivisaEgreso(e.target.value)}><option value="MXN">MXN</option><option value="USD">USD</option></select>{divisaEgreso==='USD'&&<><label htmlFor="eg2-tc-edicion">TIPO DE CAMBIO</label><input id="eg2-tc-edicion" type="number" min="0.01" step="0.01" value={tcEgreso} onChange={e=>setTcEgreso(e.target.value)}/><small>Equivalente: {(Number(montoEgreso||0)*Number(tcEgreso||0)).toLocaleString('es-MX')} MXN</small></>}</div>:<small>MXN · Pesos mexicanos</small>}
     </>)}
       comprobante={(<>
     <div className="eg2-ux-comprobante-titulo">FOTO O PDF DEL COMPROBANTE (OPCIONAL)</div>
-    <p>Adjunta una foto o PDF del pago.</p>
+    <p>{egresoEditando?'Adjunta evidencia adicional si la necesitas. Los archivos anteriores se conservan.':'Adjunta una foto o PDF del pago.'}</p>
+    {egresoEditando && /^https:\/\//i.test(egresoEditando.drive_folder_url||'') && <p><a href={egresoEditando.drive_folder_url} target="_blank" rel="noopener noreferrer">Abrir comprobantes existentes</a></p>}
     <div className="eg2-ux-adjunto">
       <input type="file" id="eg2-ux-archivo" className="eg2-ux-file-input"
         accept="image/*,application/pdf" onClick={e => {e.currentTarget.value = '';}}
         onChange={e => setFotosEgreso(Array.from(e.target.files || []))} />
       <label htmlFor="eg2-ux-archivo" className="eg2-ux-file-boton">
-        ▤ {fotosEgreso.length ? 'Cambiar comprobante' : 'Adjuntar comprobante'}
+        ▤ {fotosEgreso.length ? 'Cambiar selección' : egresoEditando ? 'Añadir comprobante' : 'Adjuntar comprobante'}
       </label>
       {fotosEgreso.length > 0 && <div className="eg2-ux-file-seleccion">
         <span title={fotosEgreso[0].name}>✓ {fotosEgreso[0].name}</span>
@@ -444,7 +464,7 @@ window.dispatchEvent(new Event("egresoActualizado"));
  ]}
  ayudaActiva={Boolean(solicitudProveedorId || categoriaEgreso || beneficiarioEgreso || conceptoEgreso)}
  accion={(<button type="button" className="eg2-guardar" onClick={registrarEgreso}
-        disabled={guardando || !semanaAplicacion || !(Number(montoEgreso)>0) || !conceptoEgreso.trim() || !categoriaEgreso || !beneficiarioEgreso.trim()}>{guardando ? "Guardando…" : "Guardar egreso de plataforma"}</button>)}
+        disabled={guardando || !semanaAplicacion || !(Number(montoEgreso)>0) || !conceptoEgreso.trim() || !categoriaEgreso || !beneficiarioEgreso.trim()}>{guardando ? "Guardando…" : egresoEditando ? "Guardar cambios" : "Guardar egreso de plataforma"}</button>)}
     />
   );
 }

@@ -1,3 +1,4 @@
+import OperationalTable from "../components/OperationalTable";
 import { apiFetch } from '../config/api';
 import React, { useEffect, useState } from "react";
 import estilos from "../styles/estilos";
@@ -386,6 +387,7 @@ const cargarPrenominaParaEditar = async (prenominaId) => {
     );
 
     setPestanaPrincipal("CAPTURA");
+    requestAnimationFrame(()=>window.scrollTo(0,0));
 
     const primeraModalidad =
       filasEditables[0]?.modalidad_pago || "DIARIO";
@@ -2581,7 +2583,7 @@ return (
         No hay prenóminas pendientes.
       </div>
     ) : (
-      <div style={{ overflowX: "auto" }}>
+      <OperationalTable label="prenóminas pendientes">
         <table
           style={{
             width: "100%",
@@ -3040,7 +3042,7 @@ return (
             ))}
           </tbody>
         </table>
-      </div>
+      </OperationalTable>
     )}
   </div>
 )}
@@ -3104,7 +3106,7 @@ return (
         No hay registros de nómina.
       </div>
     ) : (
-      <div style={{ overflowX: "auto" }}>
+      <OperationalTable label="historial de nómina">
         <table
           style={{
             width: "100%",
@@ -3407,7 +3409,7 @@ return (
             ))}
           </tbody>
         </table>
-      </div>
+      </OperationalTable>
     )}
   </div>
 )}

@@ -1,3 +1,4 @@
+import OperationalTable from "../components/OperationalTable";
 import { apiFetch } from '../config/api';
 import React, { useEffect, useState } from "react";
 import estilos from "../styles/estilos";
@@ -84,7 +85,7 @@ function HistorialNomina({ usuarioActivo, onVolver }) {
         <h1>Historial de Nómina</h1>
         <p>Operador: {usuarioActivo}</p>
 
-        <div style={{ overflowX: "auto" }}>
+        <OperationalTable label="historial de nómina">
           <table
             border="1"
             cellPadding="8"
@@ -253,7 +254,7 @@ function HistorialNomina({ usuarioActivo, onVolver }) {
               )}
             </tbody>
           </table>
-        </div>
+        </OperationalTable>
       </div>
     </div>
   );

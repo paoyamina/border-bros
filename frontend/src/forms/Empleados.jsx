@@ -1,3 +1,4 @@
+import OperationalTable from "../components/OperationalTable";
 import { apiFetch } from '../config/api';
 import React, { useEffect, useState, useCallback } from "react";
 import API_BASE_URL from "../config/api";
@@ -144,6 +145,7 @@ const empezarEditar = (empleado) => {
   });
 
   setMostrarFormulario(true);
+  requestAnimationFrame(()=>window.scrollTo(0,0));
 };
 
 const actualizarEmpleado = async () => {
@@ -535,7 +537,7 @@ const reactivarEmpleado = async (empleado) => {
 
       </div>
 
-      <table
+      <OperationalTable label="empleados"><table
         border="1"
         cellPadding="8"
         style={{
@@ -619,7 +621,7 @@ const reactivarEmpleado = async (empleado) => {
 
         </tbody>
 
-      </table>
+      </table></OperationalTable>
 
     </div>
   );

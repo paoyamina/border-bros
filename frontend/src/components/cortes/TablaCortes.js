@@ -1,3 +1,4 @@
+import OperationalTable from "../OperationalTable";
 import React from "react";
 
 function TablaCortes({
@@ -58,7 +59,7 @@ function TablaCortes({
   }
 
   return (
-    <div
+    <OperationalTable label="cortes"
       style={{
         overflowX: "auto",
         border: "1px solid #e5e5e5",
@@ -270,7 +271,7 @@ function TablaCortes({
           ))}
         </tbody>
       </table>
-    </div>
+    </OperationalTable>
   );
 }
 

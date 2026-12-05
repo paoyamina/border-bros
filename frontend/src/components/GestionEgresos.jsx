@@ -7,12 +7,10 @@ import FiltrosEgresos from "./egresos/FiltrosEgresos";
 import TablaEgresos from "./egresos/TablaEgresos";
 import {
   obtenerEgresos,
-  editarEgreso,
   cancelarEgreso,
   reactivarEgreso,
 } from "../services/egresosService.js";
 import ModalDetalleEgreso from "./egresos/ModalDetalleEgreso";
-import ModalEditarEgreso from "./egresos/ModalEditarEgreso";
 import { exportarExcelEgresos } from "../utils/exportExcel";
 
 const filtrosIniciales = {
@@ -68,7 +66,7 @@ const ordenados=orderRows(egresos,sort,'monto_mxn');
   const [error, setError] = useState("");
   const [detalleAbierto, setDetalleAbierto] = useState(false);
 const [egresoSeleccionado, setEgresoSeleccionado] = useState(null);
-const [edicionAbierta, setEdicionAbierta] = useState(false);
+
 
   const estiloBotonPrincipal = {
     padding: "14px 22px",
@@ -470,10 +468,7 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
                 setEgresoSeleccionado(egreso);
                 setDetalleAbierto(true);
             }}
-            onEditar={(egreso) => {
-                setEgresoSeleccionado(egreso);
-                setEdicionAbierta(true);
-            }}
+            onEditar={(egreso) => onSeleccionarTipo('egresos_editar',egreso)}
             onCancelar={async (egreso) => {
                 const confirmado = window.confirm(
                 `¿Deseas cancelar el egreso #${egreso.id}?\n\n` +
@@ -557,32 +552,7 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
   }}
 />
 
-<ModalEditarEgreso
-  abierto={edicionAbierta}
-  egreso={egresoSeleccionado}
-  categorias={categorias}
-  proveedores={proveedores}
-  onCerrar={() => {
-    setEdicionAbierta(false);
-    setEgresoSeleccionado(null);
-  }}
-  onGuardar={async (datosActualizados) => {
-    if (!egresoSeleccionado?.id) {
-      throw new Error("No se encontró el egreso seleccionado.");
-    }
 
-    await editarEgreso(
-      egresoSeleccionado.id,
-      datosActualizados
-    );
-    notify("Egreso actualizado correctamente.","success");
-
-    setEdicionAbierta(false);
-    setEgresoSeleccionado(null);
-
-    await cargarEgresos(filtrosAplicados);
-  }}
-/>
     </div>
   );
 }

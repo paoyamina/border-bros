@@ -1,3 +1,4 @@
+import OperationalTable from "../components/OperationalTable";
 import { apiFetch } from '../config/api';
 import React, { useEffect, useState } from "react";
 import estilos from "../styles/estilos";
@@ -144,7 +145,7 @@ const rechazarPrenomina = async (prenomina) => {
       {prenominas.length === 0 ? (
         <p>No hay prenóminas pendientes.</p>
       ) : (
-        <table border="1" cellPadding="8" style={{ width: "100%", borderCollapse: "collapse" }}>
+        <OperationalTable label="aprobaciones de nómina"><table border="1" cellPadding="8" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead>
             <tr>
               <th></th>
@@ -267,7 +268,7 @@ const rechazarPrenomina = async (prenomina) => {
               </React.Fragment>
             ))}
           </tbody>
-        </table>
+        </table></OperationalTable>
       )}
     </div>
   </div>

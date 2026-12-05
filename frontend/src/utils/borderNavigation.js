@@ -1,7 +1,7 @@
 // Rutas por negocio. El identificador estable evita colisiones entre nombres.
 export const ADMIN_ROUTES = {
   inicio:'', caja:'cortes', caja_nuevo:'cortes/nuevo', caja_editar:'cortes/editar',
-  egresos:'egresos', egresos_nuevo:'egresos/nuevo', egresos_caja:'egresos/efectivo',
+  egresos:'egresos', egresos_editar:'egresos/editar', egresos_nuevo:'egresos/nuevo', egresos_caja:'egresos/efectivo',
   egresos_bancos:'egresos/bancos', egresos_banca:'egresos/banca', nomina:'nomina',
   aprobaciones_nomina:'nomina/aprobaciones', historial_nomina:'nomina/historial',
   empleados:'empleados', puestos:'puestos', catalogo:'catalogos',
@@ -10,10 +10,10 @@ export const ADMIN_ROUTES = {
 const FINANCE_ROUTES = {resumen:'resumen',explorar:'movimientos',graficas:'graficas',borderbro:'borderbro'};
 const all=['socio','contador','gobernador','administrador','cajero'];
 const cuts=['socio','contador','gobernador','cajero'];
-const permissions={inicio:all,caja:cuts,caja_nuevo:cuts,caja_editar:cuts,egresos:all,egresos_nuevo:all,egresos_caja:all,egresos_bancos:all,egresos_banca:all,nomina:all,aprobaciones_nomina:all,historial_nomina:all,empleados:['socio','gobernador','administrador','cajero'],puestos:all,catalogo:['gobernador','contador'],inversiones_socios:['socio','contador','gobernador'],cambio_divisas:['gobernador','administrador','cajero']};
+const permissions={inicio:all,caja:cuts,caja_nuevo:cuts,caja_editar:cuts,egresos:all,egresos_editar:all,egresos_nuevo:all,egresos_caja:all,egresos_bancos:all,egresos_banca:all,nomina:all,aprobaciones_nomina:all,historial_nomina:all,empleados:['socio','gobernador','administrador','cajero'],puestos:all,catalogo:['gobernador','contador'],inversiones_socios:['socio','contador','gobernador'],cambio_divisas:['gobernador','administrador','cajero']};
 export const canFinance=role=>['socio','contador','gobernador','administrador'].includes(String(role||'').trim().toLowerCase());
 export const canRoute=(route,role)=>route.kind==='finance'?canFinance(role):route.kind==='admin'&&Boolean(permissions[route.section]?.includes(String(role||'').trim().toLowerCase()));
-export const captureRoute=route=>route.kind==='admin'&&['caja_nuevo','caja_editar','egresos_nuevo','egresos_caja','egresos_bancos','egresos_banca','nomina','empleados','puestos','inversiones_socios','cambio_divisas','catalogo'].includes(route.section);
+export const captureRoute=route=>route.kind==='admin'&&['caja_nuevo','caja_editar','egresos_editar','egresos_nuevo','egresos_caja','egresos_bancos','egresos_banca','nomina','empleados','puestos','inversiones_socios','cambio_divisas','catalogo'].includes(route.section);
 export function parseRoute(pathname, search=''){
   const path=pathname.replace(/\/+$/,'')||'/';
   if(path==='/login'||path==='/') return {kind:'login',search};
@@ -27,12 +27,15 @@ export function parseRoute(pathname, search=''){
   }
   const edit=tail.match(/^cortes\/editar\/(\d+)$/);
   if(edit&&Number(edit[1])>0)return {kind:'admin',businessId,section:'caja_editar',cutId:Number(edit[1]),search};
-  const section=Object.keys(ADMIN_ROUTES).find(k=>k!=='caja_editar'&&ADMIN_ROUTES[k]===tail);
+  const expense=tail.match(/^egresos\/editar\/(\d+)$/);
+  if(expense&&Number.isSafeInteger(Number(expense[1]))&&Number(expense[1])>0)return {kind:'admin',businessId,section:'egresos_editar',expenseId:Number(expense[1]),search};
+  const section=Object.keys(ADMIN_ROUTES).find(k=>!['caja_editar','egresos_editar'].includes(k)&&ADMIN_ROUTES[k]===tail);
   return section?{kind:'admin',businessId,section,search}:{kind:'unknown',search};
 }
 export function adminPath(id,section='inicio',cutId){
   const key=section||'inicio'; const path=`/negocios/${id}/administracion`;
   if(key==='caja_editar')return cutId?`${path}/cortes/editar/${cutId}`:`${path}/cortes`;
+  if(key==='egresos_editar')return cutId?`${path}/egresos/editar/${cutId}`:`${path}/egresos`;
   const tail=ADMIN_ROUTES[key];return tail?`${path}/${tail}`:path;
 }
 export const financePath=(id,section='resumen',search='')=>`/negocios/${id}/finanzas/${FINANCE_ROUTES[section]||'resumen'}${search}`;

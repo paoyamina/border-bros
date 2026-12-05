@@ -95,7 +95,7 @@ return (
                 .map(item => {
                   const seleccionado = adminSection === item.id ||
                     (item.id === 'caja' && ['caja_nuevo','caja_editar'].includes(adminSection)) ||
-                    (item.id === 'egresos' && ['egresos_caja','egresos_bancos','egresos_banca','egresos_nuevo'].includes(adminSection)) ||
+                    (item.id === 'egresos' && ['egresos_caja','egresos_bancos','egresos_banca','egresos_nuevo','egresos_editar'].includes(adminSection)) ||
                     (item.id === 'nomina' && ['aprobaciones_nomina','historial_nomina'].includes(adminSection));
                   return (
                     <a key={item.id} href={adminHref(item.id)}

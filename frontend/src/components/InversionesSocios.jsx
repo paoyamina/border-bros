@@ -1,3 +1,4 @@
+import OperationalTable from "./OperationalTable";
 import {notify,useSaveGuard,markFormSaved} from '../utils/borderUX';
 import {QueryState} from './BorderUX';
 import {financialDate} from '../utils/financialDate';
@@ -329,7 +330,7 @@ function InversionesSocios({ usuarioActivo, usuarioId, rol, onVolver }) {
         {historial&&<div style={{padding:12,border:'1px solid #ddd'}}><button type="button" onClick={()=>setHistorial(null)}>Cerrar historial</button><h4>Movimiento #{historial.inv.id}</h4>{historial.eventos.length?historial.eventos.map(ev=><details key={ev.id}><summary>{ev.accion} · {ev.usuario} · {new Date(ev.fecha).toLocaleString('es-MX')} · {ev.motivo}</summary><pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify({antes:ev.antes,despues:ev.despues},null,2)}</pre></details>):<p>No hay ediciones o cancelaciones registradas.</p>}</div>}
 
         <QueryState loading={cargando} error={errorConsulta} empty={!inversiones.length} label="adelantos y devoluciones" onRetry={cargarInversiones}/>
-        {!cargando&&!errorConsulta&&inversiones.length>0&&<div style={{ overflowX: "auto" }}>
+        {!cargando&&!errorConsulta&&inversiones.length>0&&<OperationalTable label="adelantos de socios">
           <table
             border="1"
             cellPadding="8"
@@ -414,7 +415,7 @@ function InversionesSocios({ usuarioActivo, usuarioId, rol, onVolver }) {
               )}
             </tbody>
           </table>
-        </div>}
+        </OperationalTable>}
       </div>
     </div>
   );

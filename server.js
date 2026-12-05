@@ -2990,6 +2990,8 @@ app.get('/api/egresos', async (req, res) => {
       );
     };
 
+    if(req.query.id!=null){const id=Number(req.query.id);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({success:false,error:'ID de egreso inválido.'});agregarCondicion('e.id = ?',id);}
+
     if (fecha_inicio) {
       agregarCondicion('e.fecha >= ?', fecha_inicio);
     }
@@ -3103,7 +3105,7 @@ if (usuario_nombre && usuario_nombre.trim()) {
 
     return res.json({
       success: true,
-      egresos: result.rows
+      egresos: result.rows, edicion_completa: true
     });
 
   } catch (error) {
@@ -3117,155 +3119,81 @@ if (usuario_nombre && usuario_nombre.trim()) {
 });
 
 // Editar un egreso
-app.put('/api/egresos/:id', async (req, res) => {
+// Editar el registro existente. El ID, negocio, medio, estatus, cuenta y creador
+// se conservan. Los comprobantes nuevos se agregan a la carpeta existente.
+const uploadExpenseEdit = multer({dest:'uploads/',limits:{fileSize:15*1024*1024,files:10,fields:4},fileFilter:(req,file,cb)=>{
+  if(file.mimetype==='application/pdf'||file.mimetype.startsWith('image/'))return cb(null,true);
+  cb(new Error('Adjunta una imagen o un PDF.'));
+}}).array('fotos',10);
+app.put('/api/egresos/:id', (req,res,next)=>uploadExpenseEdit(req,res,error=>error?res.status(400).json({success:false,error:'No se pudo leer el comprobante. Usa imágenes o PDF de hasta 15 MB por archivo.'}):next()), async (req, res) => {
+  let client, commitAttempted=false, newFolder=null;const uploaded=[];
+  const fail=(status,message)=>{const error=new Error(message);error.status=status;throw error;};
   try {
-    const { id } = req.params;
-
-    const {
-      fecha,
-      tipo_egreso,
-      divisa,
-      tipo_cambio,
-      monto_original,
-      monto_mxn,
-      categoria_id,
-      proveedor_id,
-      concepto,
-      referencia,
-      estatus,
-      usuario_edita_id,
-    } = req.body;
-
-    const egresoId = Number(id);
-
-    if (!Number.isInteger(egresoId) || egresoId <= 0) {
-      return res.status(400).json({
-        success: false,
-        error: "El id del egreso no es válido.",
-      });
+    const egresoId=Number(req.params.id), user=req.catalogUser;
+    if(!Number.isSafeInteger(egresoId)||egresoId<=0)fail(400,'ID de egreso inválido.');
+    let data=req.body||{};
+    if(req.is('multipart/form-data')){try{data=JSON.parse(req.body.datos||'');}catch{fail(400,'Datos de edición inválidos.');}}
+    if(!data||typeof data!=='object'||Array.isArray(data))fail(400,'Datos de edición inválidos.');
+    if(data.negocio_id!=null&&Number(data.negocio_id)!==user.negocio)fail(403,'Sin permiso para este negocio.');
+    const {fecha,categoria_id,concepto}=data;
+    if(!businessDate(fecha))fail(400,'Selecciona una fecha de aplicación válida.');
+    if(typeof concepto!=='string'||!concepto.trim())fail(400,'El concepto es obligatorio.');
+    client=await pool.connect();await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(62517,$1::integer)',[user.negocio]);
+    const found=await client.query('SELECT * FROM egresos WHERE id=$1 AND negocio_id=$2 FOR UPDATE',[egresoId,user.negocio]);
+    if(!found.rows.length)fail(404,'No se encontró el egreso.');
+    const previous=found.rows[0];
+    if(['CANCELADO','CANCELADA','ANULADO','ANULADA'].includes(String(previous.estatus||'').toUpperCase()))fail(409,'Reactiva el egreso antes de editar.');
+    if(Object.prototype.hasOwnProperty.call(data,'updated_at_original')){
+      const expected=data.updated_at_original==null?null:Date.parse(data.updated_at_original), actual=previous.updated_at==null?null:new Date(previous.updated_at).getTime();
+      if(expected!==actual)fail(409,'El registro cambió desde que lo abriste. Vuelve a cargarlo antes de guardar.');
     }
-
-    const previousResult = await pool.query(
-  `
-    SELECT *
-    FROM egresos
-    WHERE id = $1;
-  `,
-  [egresoId]
-);
-
-if (previousResult.rows.length === 0) {
-  return res.status(404).json({
-    success: false,
-    error: "No se encontró el egreso.",
-  });
-}
-
-const previousEgreso = previousResult.rows[0];
-
-    if (!businessDate(fecha)) {
-      return res.status(400).json({success:false,error:'Selecciona una fecha de aplicación válida.'});
+    const categoriaId=Number(categoria_id);
+    const cat=await client.query('SELECT id,nombre FROM categorias WHERE id=$1 AND negocio_id=$2',[categoriaId,user.negocio]);
+    if(!cat.rows.length||(esCategoriaRetirada(cat.rows[0].nombre)&&categoriaId!==Number(previous.categoria_id)))fail(400,'Categoría no autorizada.');
+    const supplierId=Number(data.proveedor_id||0)||null;
+    const requestId=supplierId?null:(Number(data.solicitud_proveedor_id||previous.solicitud_proveedor_id||0)||null);
+    const unchangedSupplier=(supplierId===Number(previous.proveedor_id||0)&&!requestId)||(supplierId===null&&requestId!==null&&requestId===Number(previous.solicitud_proveedor_id||0)&&!previous.proveedor_id);
+    let selected;
+    if(unchangedSupplier){selected={proveedor_id:supplierId,solicitud_proveedor_id:requestId};}
+    else {selected=await validSupplier(client,user,{proveedor_id:supplierId,solicitud_proveedor_id:requestId});}
+    const divisa=String(data.divisa||previous.divisa||'MXN').toUpperCase(), amount=Number(data.monto_original), tc=divisa==='MXN'?1:Number(data.tipo_cambio);
+    if(!['MXN','USD'].includes(divisa)||!Number.isFinite(amount)||amount<=0||!Number.isFinite(tc)||tc<=0)fail(400,'Revisa el importe, la divisa y el tipo de cambio.');
+    const amountUnchanged=divisa===String(previous.divisa||'MXN').toUpperCase()&&amount===Number(previous.monto_original)&&tc===Number(previous.tipo_cambio||1);
+    const mxn=amountUnchanged?Number(previous.monto_mxn):Math.round((amount*tc+Number.EPSILON)*100)/100;
+    if(!Number.isFinite(mxn)||mxn<=0)fail(400,'Monto en MXN inválido.');
+    const cutRef=/^CORTE-.+-(GASTO|REGLAMENTO)-\d+$/i.test(String(previous.referencia||''));
+    const reference=cutRef?previous.referencia:(data.referencia===undefined?previous.referencia:String(data.referencia||'').trim()||null);
+    if(reference&&reference.length>250&&reference!==previous.referencia)fail(400,'La referencia no puede exceder 250 caracteres.');
+    // Sólo advertir de nuevas coincidencias cuando cambian los datos que identifican un duplicado.
+    const unchangedKey=String(previous.fecha instanceof Date?previous.fecha.toISOString().slice(0,10):previous.fecha).slice(0,10)===fecha&&categoriaId===Number(previous.categoria_id)&&unchangedSupplier&&Math.round(mxn*100)===Math.round(Number(previous.monto_mxn)*100);
+    let duplicates=[];
+    if(!unchangedKey){duplicates=await buscarDuplicadosEgreso(client,user.negocio,{fecha,categoria_id:categoriaId,monto_mxn:mxn,...selected,excluir_id:egresoId});const confirmed=Array.isArray(data.duplicados_confirmados)?data.duplicados_confirmados.map(Number):[];if(duplicates.some(d=>!confirmed.includes(Number(d.id))))fail(409,'Hay otros egresos coincidentes. Vuelve a revisar los duplicados antes de guardar.');}
+    let folder=previous.drive_folder_id, url=previous.drive_folder_url;
+    if(req.files?.length){
+      if(!driveService)fail(503,'Drive no está disponible. Puedes guardar sin comprobante o intentarlo de nuevo.');
+      // Never trust a folder ID from the client. A legacy URL can supply the original folder ID.
+      if(!folder&&url){const match=String(url).match(/^https:\/\/drive\.google\.com\/drive\/folders\/([\w-]+)(?:[/?#].*)?$/);if(!match)fail(409,'La carpeta anterior no está identificada; no se reemplazará su enlace.');folder=match[1];}
+      if(!folder){folder=await crearCarpetaEnDrive(`EGRESO_${egresoId}_${fecha}`);newFolder=folder;}
+      for(const file of req.files){
+        const saved=await driveService.files.create({requestBody:{name:file.originalname,parents:[folder]},media:{mimeType:file.mimetype,body:fs.createReadStream(file.path)},fields:'id'});
+        if(saved.data?.id)uploaded.push(saved.data.id);
+      }
+      url=url||`https://drive.google.com/drive/folders/${folder}`;
     }
-    const cat=await pool.query('SELECT id,nombre FROM categorias WHERE id=$1 AND negocio_id=$2',[categoria_id,req.catalogUser.negocio]);
-    if(!cat.rows.length||(esCategoriaRetirada(cat.rows[0].nombre)&&Number(categoria_id)!==Number(previousEgreso.categoria_id)))return res.status(400).json({success:false,error:'Categoría no autorizada.'});
-    const selected=await validSupplier(pool,req.catalogUser,{
-      proveedor_id:proveedor_id || ((!req.body.solicitud_proveedor_id&&!previousEgreso.solicitud_proveedor_id)?previousEgreso.proveedor_id:null),
-      solicitud_proveedor_id:proveedor_id?null:(req.body.solicitud_proveedor_id||previousEgreso.solicitud_proveedor_id)
-    }).catch(e=>e);
-    if(selected instanceof Error)return res.status(selected.status||400).json({success:false,error:selected.message});
-
-    if (!concepto || !concepto.trim()) {
-      return res.status(400).json({
-        success: false,
-        error: "El concepto es obligatorio.",
-      });
-    }
-
-    if (!monto_mxn || Number(monto_mxn) <= 0) {
-      return res.status(400).json({
-        success: false,
-        error: "El monto debe ser mayor a cero.",
-      });
-    }
-
-    const client=await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await client.query(
-      `
-        UPDATE egresos
-        SET
-          fecha = $1,
-          tipo_egreso = $2,
-          divisa = $3,
-          tipo_cambio = $4,
-          monto_original = $5,
-          monto_mxn = $6,
-          categoria_id = $7,
-          proveedor_id = $8,
-          solicitud_proveedor_id = $9,
-          concepto = $10,
-          referencia = $11,
-          estatus = $12,
-          fecha_edicion = NOW(),
-          updated_at = NOW(),
-          updated_by = $13
-        WHERE id = $14 AND negocio_id = $15
-        RETURNING *
-      `,
-      [
-        fecha,
-        tipo_egreso || "efectivo",
-        divisa || "MXN",
-        Number(tipo_cambio) || 1,
-        Number(monto_original) || Number(monto_mxn),
-        Number(monto_mxn),
-        categoria_id || null,
-        selected.proveedor_id,
-        selected.solicitud_proveedor_id,
-        concepto.trim(),
-        referencia?.trim() || null,
-        estatus || "REGISTRADO",
-        usuario_edita_id || null,
-        egresoId,
-        req.catalogUser.negocio,
-      ]
-    );
-
-    if (result.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({
-        success: false,
-        error: "No se encontró el egreso.",
-      });
-    }
-
-  await registrarHistorialEgreso({
-  egresoId,
-  accion: "EDITADO",
-  usuarioId: usuario_edita_id,
-  datosAnteriores: previousEgreso,
-  datosNuevos: result.rows[0],
-  cliente: client,
-});
-    await client.query('COMMIT');
-    return res.json({
-      success: true,
-      egreso: result.rows[0],
-    });
-    } catch(error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  } catch (error) {
-    console.error("Error editando egreso:", error);
-
-    return res.status(500).json({
-      success: false,
-      error: error.message,
-    });
+    const updated=await client.query(`UPDATE egresos SET fecha=$1,divisa=$2,tipo_cambio=$3,monto_original=$4,monto_mxn=$5,categoria_id=$6,proveedor_id=$7,solicitud_proveedor_id=$8,concepto=$9,referencia=$10,drive_folder_id=$11,drive_folder_url=$12,usuario_edita_id=$13,fecha_edicion=NOW(),updated_at=NOW(),updated_by=$13 WHERE id=$14 AND negocio_id=$15 RETURNING *`,[fecha,divisa,tc,amount,mxn,categoriaId,selected.proveedor_id,selected.solicitud_proveedor_id,concepto.trim(),reference,folder||null,url||null,user.id,egresoId,user.negocio]);
+    if(!updated.rows.length)fail(404,'No se encontró el egreso.');
+    await registrarHistorialEgreso({egresoId,accion:'EDITADO',usuarioId:user.id,datosAnteriores:previous,datosNuevos:{...updated.rows[0],comprobantes_agregados:uploaded.length,duplicados_confirmados:duplicates.map(d=>d.id)},cliente:client});
+    commitAttempted=true;await client.query('COMMIT');
+    return res.json({success:true,egreso:updated.rows[0]});
+  }catch(error){
+    if(client)await client.query('ROLLBACK').catch(()=>{});
+    if(!commitAttempted&&driveService){for(const id of uploaded)await driveService.files.delete({fileId:id}).catch(()=>{});if(newFolder)await driveService.files.delete({fileId:newFolder}).catch(()=>{});}
+    console.error('Error editando egreso:',error.code||error.message);
+    return res.status(error.status||500).json({success:false,error:error.status?error.message:'No fue posible guardar los cambios. Revisa el registro antes de reintentar.'});
+  }finally{
+    if(client)client.release();
+    for(const file of req.files||[])try{fs.unlinkSync(file.path);}catch{}
   }
 });
 
