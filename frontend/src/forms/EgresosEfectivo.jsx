@@ -178,12 +178,7 @@ const limpiarFormulario = () => {
     return;
   }
 
-    if (fotosEgreso.length === 0) {
-      const continuar = window.confirm(
-        "⚠️ No agregaste comprobante. ¿Deseas continuar de todos modos?"
-      );
-      if (!continuar) return;
-    }
+    
 
     const confirmar = window.confirm(`
 ¿ESTÁS SEGURO DE REGISTRAR ESTE EGRESO?
@@ -283,12 +278,12 @@ const categoriaId = resultadoCategoria.categoria.id;
     formData.append("fotos", file);
   });
 
-  const respuesta = await apiFetch(API_ENDPOINTS.guardarReporte, {
-    method: "POST",
-    body: formData,
-  });
-
-  const resultado = await respuesta.json();
+  const resultado = fotosEgreso.length > 0
+    ? await apiFetch(API_ENDPOINTS.guardarReporte, {
+        method: "POST",
+        body: formData,
+      }).then(r => r.json())
+    : { success: true, folderId: null, folderUrl: null };
 
   console.log("RESPUESTA REAL DRIVE:", resultado);
 
@@ -454,7 +449,7 @@ notify(
       </small>}
     </>)}
       comprobante={(<>
-    <div className="eg2-ux-comprobante-titulo">FOTO O PDF DEL COMPROBANTE</div>
+    <div className="eg2-ux-comprobante-titulo">FOTO O PDF DEL COMPROBANTE (OPCIONAL)</div>
     <p>Adjunta una foto o PDF del pago.</p>
     <div className="eg2-ux-adjunto">
       <input type="file" id="eg2-ux-archivo" className="eg2-ux-file-input"

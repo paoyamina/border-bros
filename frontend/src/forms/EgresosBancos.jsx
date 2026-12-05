@@ -174,14 +174,7 @@ const limpiarFormulario = () => {
     return;
   }
 
-  if (fotosEgreso.length === 0) {
-
-      const continuar = window.confirm(
-        "⚠️ No agregaste comprobante. ¿Deseas continuar?"
-      );
-
-      if (!continuar) return;
-    }
+  
 
     const confirmar = window.confirm(`
 ¿REGISTRAR ESTE EGRESO BANCARIO?
@@ -269,12 +262,12 @@ const categoriaId = resultadoCategoria.categoria.id;
     formData.append("fotos", file);
   });
 
-  const respuesta = await apiFetch(API_ENDPOINTS.guardarReporte, {
-    method: "POST",
-    body: formData,
-  });
-
-  const resultado = await respuesta.json();
+  const resultado = fotosEgreso.length > 0
+    ? await apiFetch(API_ENDPOINTS.guardarReporte, {
+        method: "POST",
+        body: formData,
+      }).then(r => r.json())
+    : { success: true, folderId: null, folderUrl: null };
 
   if (!resultado.success) {
     throw new Error(resultado.error || "Error desconocido.");
@@ -409,7 +402,7 @@ window.dispatchEvent(new Event("egresoActualizado"));
       </div></div>
       <div className="eg2-detalles-campo">
         <div className="eg2-campo">
-          <label htmlFor="eg2-referencia">REFERENCIA / FOLIO BANCARIO</label>
+          <label htmlFor="eg2-referencia">REFERENCIA / FOLIO BANCARIO (OPCIONAL)</label>
           <input id="eg2-referencia" type="text" maxLength={250}
             placeholder="Escribe la referencia de la operación"
             value={referencia} onChange={e=>setReferencia(e.target.value)}
@@ -442,7 +435,7 @@ window.dispatchEvent(new Event("egresoActualizado"));
       <small>MXN · Pesos mexicanos</small>
     </>)}
       comprobante={(<>
-    <div className="eg2-ux-comprobante-titulo">FOTO O PDF DEL COMPROBANTE</div>
+    <div className="eg2-ux-comprobante-titulo">FOTO O PDF DEL COMPROBANTE (OPCIONAL)</div>
     <p>Adjunta una foto o PDF del pago.</p>
     <div className="eg2-ux-adjunto">
       <input type="file" id="eg2-ux-archivo" className="eg2-ux-file-input"
