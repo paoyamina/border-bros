@@ -79,7 +79,6 @@ function ModalEditarEgreso({
     });
 
     setError("");
-    setGuardando(false);
   }, [abierto, egreso]);
 
   if (!abierto || !egreso) return null;
