@@ -1,12 +1,20 @@
+import {QueryState} from '../components/BorderUX';
+import {notify,useSaveGuard,markFormSaved} from '../utils/borderUX';
 import {financialDate} from '../utils/financialDate';
 import { apiFetch } from '../config/api';
 import React, { useEffect, useState } from "react";
 import estilos from "../styles/estilos";
+import ProveedorAutocompleteEfectivo from '../components/ProveedorAutocompleteEfectivo';
 import ProveedorAyuda from "../components/ProveedorAyuda";
 import API_BASE_URL, { API_ENDPOINTS } from "../config/api";
 import { generarFolio } from "../utils/folios";
 import { exportarExcelCorte } from "../utils/exportExcel";
 
+const categoriaGastoCorte = (tipo, proveedor) => {
+  if (tipo === 'reglamentos') return 'Servicios';
+  const nombre=String(proveedor||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  return !nombre ? '' : /^(reglamentos?|interventor|reglamentos? interventor)$/.test(nombre) ? 'Servicios' : 'Gastos Corte';
+};
 function CorteCaja({
   usuarioActivo,
   usuarioId,
@@ -16,6 +24,7 @@ function CorteCaja({
   onVolver,
 }) {
 
+  const {busy:guardando,begin,end}=useSaveGuard();
   const denomMXN = [1000, 500, 200, 100, 50, 20, 10, 5];
   const denomUSD = [100, 50, 20, 10, 5, 2, 1, 0.5, 0.25];
 
@@ -37,7 +46,9 @@ function CorteCaja({
   );
   const [nombreReporte, setNombreReporte] = useState(generarFolio("CORTE"));
   const [iniciales, setIniciales] = useState("");
-  const [cargandoCorte, setCargandoCorte] = useState(false);
+  const [cargandoCorte, setCargandoCorte] = useState(Boolean(modoEdicion));
+  const [errorCorte,setErrorCorte]=useState("");
+  const [intentoCorte,setIntentoCorte]=useState(0);
 
   const [valesRows, setValesRows] = useState([
     { id: Date.now(), concepto: "", monto: "" },
@@ -163,6 +174,7 @@ useEffect(() => {
   const cargarCorteParaEditar = async () => {
     try {
       setCargandoCorte(true);
+      setErrorCorte("");
 
       const respuesta = await apiFetch(
         `${API_BASE_URL}/api/cortes/${corteEditando.id}`
@@ -387,11 +399,13 @@ setSecciones({
 });
 
     } catch (error) {
+      if(!componenteActivo)return;
+      setErrorCorte(error.message||"No se pudo cargar el corte.");
       console.error("Error cargando corte para editar:", error);
-      alert(
+      notify(
         "🚨 Error cargando el corte: " +
           error.message
-      );
+      , 'error');
     } finally {
       if (componenteActivo) {
         setCargandoCorte(false);
@@ -404,7 +418,7 @@ setSecciones({
   return () => {
     componenteActivo = false;
   };
-}, [modoEdicion, corteEditando?.id]);
+}, [modoEdicion, corteEditando?.id,intentoCorte]);
 
   const [fotosTicket, setFotosTicket] = useState([]);
   const [fotosOtros, setFotosOtros] = useState([]);
@@ -619,7 +633,7 @@ const prepararMovimientosCorte = (rows,tipoMovimiento) => {
 
       return {
         numero: index + 1,
-        categoria: tipoMovimiento === 'reglamentos' ? 'Servicios' : 'Gastos Corte',
+        categoria: categoriaGastoCorte(tipoMovimiento,row.proveedor),
         proveedor: String(row.proveedor || "").trim(),
         solicitud_proveedor_id: row.solicitud_proveedor_id || null,
         concepto: String(row.concepto || "").trim(),
@@ -836,10 +850,27 @@ const renderMovimientoCorte = ({
               gap: "12px",
             }}
           >
+            {tipo==='gastos_corte' ? <>
+              <div><label style={estilos.panelLabel}>PROVEEDOR</label>
+                <ProveedorAutocompleteEfectivo proveedores={proveedoresExistentes} value={row.proveedor} negocioId={negocioId}
+                  solicitudId={row.solicitud_proveedor_id||null} onChange={nombre=>actualizarMovimientoCorte(tipo,row.id,'proveedor',nombre)}
+                  onSolicitar={id=>actualizarMovimientoCorte(tipo,row.id,'solicitud_proveedor_id',id)}
+                  onSugerir={item=>{if(item.concepto&&!row.concepto)actualizarMovimientoCorte(tipo,row.id,'concepto',item.concepto);}}
+                  inputStyle={estilos.input}/></div>
             <div>
               <label style={estilos.panelLabel}>CATEGORÍA</label>
               <input type="text" readOnly
-                value={tipo==='reglamentos'?'Servicios':'Gastos Corte'}
+                value={categoriaGastoCorte(tipo,row.proveedor)} placeholder="Selecciona primero un proveedor"
+                title="Categoría definida por la política de gastos del corte"
+                style={{ ...estilos.input, width:'100%', background:'#f4f2ed' }}/>
+              <small style={{display:'block',marginTop:4,fontSize:10,color:'#8b7d66'}}>Categoría automática</small>
+            </div>
+
+            </> : <>
+            <div>
+              <label style={estilos.panelLabel}>CATEGORÍA</label>
+              <input type="text" readOnly
+                value={categoriaGastoCorte(tipo,row.proveedor)} placeholder="Selecciona primero un proveedor"
                 title="Categoría definida por la política de gastos del corte"
                 style={{ ...estilos.input, width:'100%', background:'#f4f2ed' }}/>
               <small style={{display:'block',marginTop:4,fontSize:10,color:'#8b7d66'}}>Categoría automática</small>
@@ -866,6 +897,7 @@ const renderMovimientoCorte = ({
 
             </div>
 
+            </>}
             <div>
               <label style={estilos.panelLabel}>DIVISA</label>
               <select
@@ -1041,13 +1073,14 @@ const renderMovimientoCorte = ({
 };
 
   const enviarADriveYExcel = async () => {
+    if (guardando) return;
     if (montoVentaMeta <= 0) {
-      alert("⚠️ Debes ingresar el total del ticket.");
+      notify("⚠️ Debes ingresar el total del ticket.", 'warning');
       return;
     }
 
     if (diferencia !== 0 && !iniciales.trim()) {
-      alert("⚠️ Debes confirmar la diferencia con tus iniciales.");
+      notify("⚠️ Debes confirmar la diferencia con tus iniciales.", 'warning');
       return;
     }
 
@@ -1057,7 +1090,7 @@ const renderMovimientoCorte = ({
 );
 
 if (errorGastosCorte) {
-  alert(`⚠️ ${errorGastosCorte}`);
+  notify(`⚠️ ${errorGastosCorte}`, 'warning');
   return;
 }
 
@@ -1067,7 +1100,7 @@ const errorReglamentos = validarMovimientosCorte(
 );
 
 if (errorReglamentos) {
-  alert(`⚠️ ${errorReglamentos}`);
+  notify(`⚠️ ${errorReglamentos}`, 'warning');
   return;
 }
 
@@ -1115,11 +1148,11 @@ Diferencia ticket vs total general: $${diferencia.toLocaleString("es-MX", {
 Al aceptar, se descargará el Excel local y se enviarán las fotos a Drive.
 `);
 
-    if (!confirmar) return;
+    if (!confirmar || !begin()) return;
 
     try {
 
-      if(tpvDesglose.bbva===''||tpvDesglose.plataforma===''||Number(tpvDesglose.bbva)<0||Number(tpvDesglose.plataforma)<0||Math.round((Number(tpvDesglose.bbva)+Number(tpvDesglose.plataforma))*100)!==Math.round(totalTarjetas*100)){alert('BBVA + Plataforma debe coincidir con el total de ventas tarjeta. Completa ambos importes.');return;}
+      if(tpvDesglose.bbva===''||tpvDesglose.plataforma===''||Number(tpvDesglose.bbva)<0||Number(tpvDesglose.plataforma)<0||Math.round((Number(tpvDesglose.bbva)+Number(tpvDesglose.plataforma))*100)!==Math.round(totalTarjetas*100)){notify('BBVA + Plataforma debe coincidir con el total de ventas tarjeta. Completa ambos importes.', 'warning');return;}
 
       const formData = new FormData();
 
@@ -1216,9 +1249,9 @@ totalTarjetas,
     );
   }
 
-  descargarExcel();
-
-  alert("✅ Corte actualizado correctamente y Excel descargado.");
+  markFormSaved();
+  try { descargarExcel(); notify("Corte actualizado correctamente y Excel descargado.", 'success'); } catch(e) { console.error('Descarga Excel:',e); notify("Corte actualizado correctamente. No se pudo descargar el Excel; consulta el corte en el historial.", 'warning'); }
+  end();
   onVolver();
   return;
 }
@@ -1234,37 +1267,22 @@ totalTarjetas,
   throw new Error(resultado.error || "Error desconocido en servidor.");
 }
 
-descargarExcel();
-
-alert("✅ Corte guardado correctamente y Excel descargado.");
+markFormSaved();
+  try { descargarExcel(); notify("Corte guardado correctamente y Excel descargado.", 'success'); } catch(e) { console.error('Descarga Excel:',e); notify("Corte guardado correctamente. No se pudo descargar el Excel; consulta el corte en el historial.", 'warning'); }
+  end();
 onVolver();
 
     } catch (error) {
       console.error("Error al guardar corte:", error);
-      alert("🚨 Error al guardar corte: " + error.message);
-    }
+      notify("🚨 Error al guardar corte: " + error.message, 'error');
+    } finally { end(); }
   };
 
-  if (cargandoCorte) {
-  return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontFamily:
-          '"Helvetica Neue", Helvetica, Arial, sans-serif',
-      }}
-    >
-      Cargando corte...
-    </div>
-  );
-}
+  if (cargandoCorte || errorCorte) return <div style={estilos.container}><div style={estilos.card}><button type="button" onClick={onVolver}>← Volver a cortes</button><QueryState loading={cargandoCorte} error={errorCorte} label="el corte" onRetry={()=>setIntentoCorte(v=>v+1)}/></div></div>;
 
   return (
     <div style={estilos.container}>
-      <div style={estilos.card}>
+      <div style={estilos.card}><fieldset className="bbux-fields" disabled={guardando}>
         <button
           onClick={onVolver}
           style={{
@@ -2268,7 +2286,7 @@ onVolver();
 
           <button
             onClick={enviarADriveYExcel}
-            disabled={montoVentaMeta > 0 && diferencia !== 0 && !iniciales}
+            disabled={guardando || montoVentaMeta <= 0 || (diferencia !== 0 && !iniciales)}
             style={{
               ...estilos.btnSubmit,
               background:
@@ -2281,10 +2299,10 @@ onVolver();
                   : "pointer",
             }}
           >
-            GUARDAR REPORTE FINAL BOSSE
+            {guardando ? "GUARDANDO…" : "GUARDAR REPORTE FINAL BOSSE"}
           </button>
         </div>
-      </div>
+      </fieldset></div>
     </div>
   );
 }

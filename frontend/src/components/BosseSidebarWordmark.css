@@ -1,0 +1,19 @@
+/* Marca tipográfica BOSSE: únicamente el panel lateral. */
+.bb-platform-sidebar .bb-bosse-wordmark {
+  display: block;
+  color: #c5a574;
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 30px;
+  line-height: 1.15;
+  letter-spacing: .18em;
+  white-space: nowrap;
+}
+.bb-platform-sidebar .bb-bosse-wordmark-short { display: none; }
+@media (min-width: 781px) and (max-width: 1150px) {
+  .bb-platform-sidebar .bb-brand-block { padding-inline: 0; text-align: center; }
+  .bb-platform-sidebar .bb-bosse-wordmark { font-size: 26px; letter-spacing: 0; }
+  .bb-platform-sidebar .bb-bosse-wordmark-full { display: none; }
+  .bb-platform-sidebar .bb-bosse-wordmark-short { display: inline; }
+  .bb-platform-sidebar .bb-nav-item .bb-finance-nav-label { display: none !important; }
+}

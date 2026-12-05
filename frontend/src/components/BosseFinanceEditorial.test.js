@@ -4,9 +4,9 @@ test('agrupa semanas y conserva los importes de las vistas, sin duplicar la nóm
   {fecha_financiera:'2026-11-05',ingresos:120,egresos:60,gm:60},
   {fecha_financiera:'2026-11-06',ingresos:140,egresos:40,gm:100}
  ],'semana');
- expect(result).toHaveLength(2);
- expect(result[0].ingresos).toBe(120);
- expect(result[1].gpm).toBeCloseTo(100/140*100);
+ expect(result).toHaveLength(1);
+ expect(result[0].ingresos).toBe(260);
+ expect(result[0].gpm).toBeCloseTo(160/260*100);
 });
 test('agregación diaria no convierte dos veces GM ni crea ingresos a partir de métodos de cobro', () => {
  const result=groupFinanceDays([{fecha_financiera:'2026-11-03',ingresos:500,egresos:180,gm:320}], 'dia');
@@ -14,9 +14,9 @@ test('agregación diaria no convierte dos veces GM ni crea ingresos a partir de 
  expect(result[0].gpm).toBe(64);
 });
 
-test('una semana financiera inicia viernes y termina jueves',()=>{
+test('una semana financiera inicia jueves y termina miércoles',()=>{
  const rows=groupFinanceDays([{fecha_financiera:'2026-11-05',ingresos:20,egresos:10},{fecha_financiera:'2026-11-06',ingresos:30,egresos:10}], 'semana');
- expect(rows[0].key).toBe('2026-10-30');expect(rows[1].key).toBe('2026-11-06');
+ expect(rows).toHaveLength(1);expect(rows[0].key).toBe('2026-11-05');
 });
 
 import React from 'react';

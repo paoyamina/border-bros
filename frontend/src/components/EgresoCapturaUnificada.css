@@ -86,3 +86,89 @@
 @media(max-width:730px){.eg2-acciones{flex-direction:column;align-items:stretch}.eg2-ux-validacion{width:100%;flex:auto;min-width:0}.eg2-ux-estado-linea{font-size:11px}.eg2-ux-file-boton{width:100%}}
 
 .eg2-ux-comprobante-titulo{font-size:10px;letter-spacing:.075em;color:#766f66;margin-bottom:7px;font-weight:500}
+/* Organización del periodo de aplicación de egresos */
+
+.eg2-grid-basicos > .eg2-periodo {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 12px;
+    row-gap: 7px;
+    align-items: center;
+}
+
+.eg2-periodo > label {
+    margin: 0;
+}
+
+.eg2-periodo > label[for="eg2-modo-fecha"] {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+.eg2-periodo > #eg2-modo-fecha {
+    grid-column: 1;
+    grid-row: 2;
+}
+
+.eg2-periodo > label[for="eg2-mes"] {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+.eg2-periodo > #eg2-mes {
+    grid-column: 2;
+    grid-row: 2;
+}
+
+.eg2-periodo > label[for="eg2-semana"] {
+    grid-column: 3;
+    grid-row: 1;
+}
+
+.eg2-periodo > #eg2-semana {
+    grid-column: 3;
+    grid-row: 2;
+}
+
+.eg2-periodo > label[for="eg2-fecha"] {
+    grid-column: 2 / -1;
+    grid-row: 1;
+}
+
+.eg2-periodo > #eg2-fecha {
+    grid-column: 2 / -1;
+    grid-row: 2;
+}
+
+.eg2-periodo > small {
+    grid-column: 1 / -1;
+    color: #806b4c;
+    font-size: 11px;
+    margin-top: 3px;
+}
+
+.eg2-grid-basicos > .eg2-periodo ~ .eg2-categoria {
+    grid-column: 2 / -1;
+}
+
+/* Adaptación a pantallas pequeñas */
+
+@media (max-width: 730px) {
+    .eg2-grid-basicos > .eg2-periodo {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .eg2-periodo > * {
+        grid-column: 1 / -1 !important;
+        grid-row: auto !important;
+    }
+
+    .eg2-periodo > label:not(:first-child) {
+        margin-top: 5px;
+    }
+
+    .eg2-grid-basicos > .eg2-periodo ~ .eg2-campo {
+        grid-column: 1 / -1;
+    }
+}

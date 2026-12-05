@@ -1,3 +1,4 @@
+import { firstThursday } from '../utils/financialWeek';
 // Utilidades puras para que una selección del gráfico y su tabla consulten
 // exactamente el mismo negocio, rango financiero y tipo de movimiento.
 const numero = value => Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -14,12 +15,14 @@ export function rangoDeGrafica(key, agrupacion, fechaInicio, fechaFin) {
   } else if (agrupacion === 'mes') {
     if (!/^\d{4}-\d{2}$/.test(key)) return null;
     const [anio, mes] = key.split('-').map(Number);
-    desde = `${key}-01`;
-    hasta = new Date(Date.UTC(anio, mes, 0)).toISOString().slice(0, 10);
+    desde = firstThursday(anio,mes-1);
+    const next=new Date(`${firstThursday(anio,mes)}T12:00:00Z`);next.setUTCDate(next.getUTCDate()-1);
+    hasta=next.toISOString().slice(0,10);
   } else if (agrupacion === 'anio') {
     if (!/^\d{4}$/.test(key)) return null;
-    desde = `${key}-01-01`;
-    hasta = `${key}-12-31`;
+    desde = firstThursday(Number(key),0);
+    const next=new Date(`${firstThursday(Number(key)+1,0)}T12:00:00Z`);next.setUTCDate(next.getUTCDate()-1);
+    hasta=next.toISOString().slice(0,10);
   }
   if (fechaInicio && desde < fechaInicio) desde = fechaInicio;
   if (fechaFin && hasta > fechaFin) hasta = fechaFin;

@@ -1,9 +1,11 @@
+import {firstThursday,financialMonthKey} from '../utils/financialWeek';
 import {financialDate} from '../utils/financialDate';
 import { apiFetch } from '../config/api';
 import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -33,23 +35,27 @@ function AnalisisFinanciero({
   onFinanceSectionChange = () => {},
   rol,
   onVolver,
+  routePeriod, onChangePeriod,
 }) {
   // ============================================================
   // FECHAS
   // ============================================================
 
   const hoyISO = financialDate();
-  const primerDiaMes = hoyISO.slice(0,7)+'-01';
+  const [anioFin,mesFin] = financialMonthKey(hoyISO).split('-').map(Number);
+  const primerDiaMes = firstThursday(anioFin,mesFin-1);
 
   // ============================================================
   // ESTADO
   // ============================================================
 
-  const [fechaInicio, setFechaInicio] =
-    useState(primerDiaMes);
-
-  const [fechaFin, setFechaFin] =
-    useState(hoyISO);
+  const [localFrom,setLocalFrom]=useState(primerDiaMes);
+  const [localTo,setLocalTo]=useState(hoyISO);
+  const fechaInicio=onChangePeriod?(routePeriod?.from||primerDiaMes):localFrom;
+  const fechaFin=onChangePeriod?(routePeriod?.to||hoyISO):localTo;
+  const changePeriod=(from,to,meta)=>{if(from>to)return;if(onChangePeriod)onChangePeriod(from,to,meta);else{setLocalFrom(from);setLocalTo(to);}};
+  const setFechaInicio=from=>changePeriod(from,fechaFin);
+  const setFechaFin=to=>changePeriod(fechaInicio,to);
 
   const [analisis, setAnalisis] =
     useState(null);
@@ -258,7 +264,9 @@ const tooltipCambioEgresos = () => {
   // CARGAR DATOS
   // ============================================================
 
+  const requestSequence = useRef(0);
   const cargarAnalisis = useCallback(async () => {
+    const request = ++requestSequence.current;
     if (!negocioId) {
       setError(
         "No se encontró el negocio asociado al usuario."
@@ -281,28 +289,29 @@ const tooltipCambioEgresos = () => {
       );
 
       const resultado =
-        await respuesta.json();
+        await respuesta.json().catch(()=>null);
 
-      if (!respuesta.ok || !resultado.success) {
+      if (!respuesta.ok || !resultado?.success) {
         throw new Error(
-          resultado.error ||
+          resultado?.error ||
             "No se pudo cargar el análisis financiero."
         );
       }
 
-      setAnalisis(resultado);
+      if (request === requestSequence.current) setAnalisis(resultado);
     } catch (err) {
       console.error(
         "Error cargando análisis financiero:",
         err
       );
 
+      if (request !== requestSequence.current) return;
       setError(
         err.message ||
           "No fue posible cargar el análisis."
       );
     } finally {
-      setCargando(false);
+      if (request === requestSequence.current) setCargando(false);
     }
   }, [
     negocioId,
@@ -2180,8 +2189,7 @@ const descargarPDF = async () => {
 // ============================================================
 
   if (
-    cargando &&
-    !analisis
+    vista !== "executivo" && cargando && !analisis
   ) {
     return (
       <div
@@ -2238,7 +2246,7 @@ const descargarPDF = async () => {
     >
       {vista === "executivo" && <BosseFinanceEditorial
         analisis={analisis} fechaInicio={fechaInicio} fechaFin={fechaFin}
-        setFechaInicio={setFechaInicio} setFechaFin={setFechaFin}
+        setFechaInicio={setFechaInicio} setFechaFin={setFechaFin} onChangePeriod={changePeriod} routePeriod={routePeriod}
         onActualizar={cargarAnalisis} cargando={cargando} error={error}
         onClassic={() => setVista("resumen")}
         onDetailed={() => setVista("detalle")}

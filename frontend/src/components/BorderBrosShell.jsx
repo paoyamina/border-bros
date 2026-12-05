@@ -1,5 +1,8 @@
 import React from "react";
+import { linkClick } from "../utils/borderNavigation";
+import BorderQuickNavigation from "./BorderQuickNavigation";
 import "./BosseAdminSubnav.css";
+import "./BosseSidebarWordmark.css";
 import BosseFinanceIcon from "./BosseFinanceIcon";
 
 function BorderBrosShell({
@@ -17,9 +20,17 @@ function BorderBrosShell({
   onAnalisis,
   onMisNegocios,
   onLogout,
+  adminHref, financeHref, routeLabel, parentSection, parentLabel, onNavigate,
 }) {
+const [compact,setCompact]=React.useState(()=>localStorage.getItem("bb-sidebar-compact")==="1");
+const toggleCompact=()=>setCompact(old=>{localStorage.setItem("bb-sidebar-compact",old?"0":"1");return !old;});
+const isBosse=String(negocioNombre).trim().toUpperCase()==="BOSSE";
 const inicial = String(usuarioActivo || "U").trim().charAt(0).toUpperCase();
 const [adminNavOpen, setAdminNavOpen] = React.useState(seccionActiva === 'administracion' && adminSection === 'inicio');
+const [financeNavOpen, setFinanceNavOpen] = React.useState(seccionActiva === 'analisis');
+React.useEffect(() => {
+  setFinanceNavOpen(seccionActiva === 'analisis');
+}, [seccionActiva]);
 React.useEffect(() => {
   // Al entrar a un formulario, recogemos el menú para despejar la pantalla.
   setAdminNavOpen(seccionActiva === 'administracion' && adminSection === 'inicio');
@@ -28,21 +39,21 @@ React.useEffect(() => {
 
 return (
     <div
-  className="bb-platform-shell bb-theme-minimal bb-finance-premium"
+  className={`bb-platform-shell bb-theme-minimal bb-finance-premium ${compact?"bb-shell-compact":""}`}
 >
       <aside className="bb-platform-sidebar">
         <div className="bb-brand-block">
-  <img
-  src="/logo-borderbros-champagne.png"
-  alt="Border Brothers"
-  className="bb-brand-logo bb-brand-logo-bosse"
-/>
+  <span className="bb-bosse-wordmark" aria-label={negocioNombre}>
+    <span className="bb-bosse-wordmark-full" aria-hidden="true">{negocioNombre}</span>
+    <span className="bb-bosse-wordmark-short" aria-hidden="true">{String(negocioNombre).charAt(0)}</span>
+  </span>
   <span className="bb-brand-caption">Business Operating Platform</span>
+  <button type="button" className="bb-sidebar-toggle" title={compact?"Expandir menú":"Contraer menú"} aria-label={compact?"Expandir menú":"Contraer menú"} onClick={toggleCompact}>{compact?"›":"‹"}</button>
 </div>
 
-        <button type="button" className="bb-business-switcher" onClick={onMisNegocios}>
+        <button type="button" className="bb-business-switcher" title="Cambiar negocio" aria-label="Cambiar negocio" onClick={onMisNegocios}>
           <span className="bb-business-logo-wrap">
-            <img src="/Logo_BOSSE.png" alt={negocioNombre} />
+            {isBosse?<img src="/Logo_BOSSE.png" alt={negocioNombre} />:<span>{String(negocioNombre).charAt(0)}</span>}
           </span>
           <span className="bb-business-switcher-copy">
             <small>Negocio actual</small>
@@ -56,9 +67,11 @@ return (
             type="button"
             className={`bb-nav-item ${seccionActiva === "administracion" ? "is-active" : ""}`}
             onClick={() => {
+              if(compact&&window.innerWidth>1150){setCompact(false);localStorage.setItem("bb-sidebar-compact","0");setAdminNavOpen(true);if(seccionActiva!=="administracion")onAdministracion?.();return;}
               if (seccionActiva === 'administracion') setAdminNavOpen(v => !v);
               else { setAdminNavOpen(true); onAdministracion?.(); }
             }}
+            title="Administración" aria-label="Administración"
             aria-expanded={seccionActiva === 'administracion' && adminNavOpen}
             aria-controls="bb-admin-navigation-items"
           >
@@ -82,17 +95,17 @@ return (
                 .map(item => {
                   const seleccionado = adminSection === item.id ||
                     (item.id === 'caja' && ['caja_nuevo','caja_editar'].includes(adminSection)) ||
-                    (item.id === 'egresos' && ['egresos_caja','egresos_bancos','egresos_banca'].includes(adminSection)) ||
+                    (item.id === 'egresos' && ['egresos_caja','egresos_bancos','egresos_banca','egresos_nuevo'].includes(adminSection)) ||
                     (item.id === 'nomina' && ['aprobaciones_nomina','historial_nomina'].includes(adminSection));
                   return (
-                    <button key={item.id} type="button"
+                    <a key={item.id} href={adminHref(item.id)}
                       title={item.label}
                       aria-current={seleccionado ? 'page' : undefined}
                       className={seleccionado ? 'active' : ''}
-                      onClick={() => onAdminSectionChange(item.id)}>
+                      onClick={e=>linkClick(e,()=>onAdminSectionChange(item.id))}>
                       <span className="bb-admin-subnav-icon" aria-hidden="true">{item.icon}</span>
                       {item.label}
-                    </button>
+                    </a>
                   );
                 })}
             </div>
@@ -103,34 +116,43 @@ return (
             <button
               type="button"
               className={`bb-nav-item ${seccionActiva === "analisis" ? "is-active" : ""}`}
-              onClick={onAnalisis}
+              onClick={() => {
+                if(compact&&window.innerWidth>1150){setCompact(false);localStorage.setItem("bb-sidebar-compact","0");setFinanceNavOpen(true);if(seccionActiva!=="analisis")onAnalisis?.();return;}
+                if (seccionActiva === 'analisis') setFinanceNavOpen(v => !v);
+                else { setFinanceNavOpen(true); onAnalisis?.(); }
+              }}
+              title="Análisis Financiero" aria-label="Análisis Financiero"
+              aria-expanded={seccionActiva === 'analisis' && financeNavOpen}
+              aria-controls="bb-finance-navigation-items"
             >
               <span className="bb-nav-icon"><BosseFinanceIcon name="chart" size={19}/></span>
-              <span>Análisis Financiero</span>
+              <span className="bb-finance-nav-label">Análisis Financiero</span>
+              <span className="bb-admin-collapse-caret" aria-hidden="true">{financeNavOpen ? "▴" : "▾"}</span>
             </button>
           )}
-          {puedeVerAnalisis && seccionActiva === 'analisis' && (
-            <div className="bb-finance-subnav" aria-label="Secciones de Análisis Financiero">
+          {puedeVerAnalisis && seccionActiva === 'analisis' && financeNavOpen && (
+            <div id="bb-finance-navigation-items" className="bb-finance-subnav" aria-label="Secciones de Análisis Financiero">
               {[
                 ['resumen', 'file', 'Resumen'],
                 ['explorar', 'search', 'Explorar movimientos'],
                 ['graficas', 'chart', 'Gráficas'],
                 ['borderbro', 'sparkles', 'BorderBro']
               ].map(([id, icon, name]) => (
-                <button key={id} type="button"
-                  className={financeSection === id ? 'active' : ''}
+                <a key={id} href={financeHref(id)}
+                  title={name} className={financeSection === id ? 'active' : ''}
                   aria-current={financeSection === id ? 'page' : undefined}
-                  onClick={() => onFinanceSectionChange(id)}>
+                  onClick={e=>linkClick(e,()=>onFinanceSectionChange(id))}>
                   <span aria-hidden="true"><BosseFinanceIcon name={icon} size={19}/></span>{name}
-                </button>
+                </a>
               ))}
             </div>
           )}
         </nav>
 
+        <BorderQuickNavigation rol={rol} adminHref={adminHref} financeHref={financeHref} onNavigate={onNavigate}/>
         <div className="bb-sidebar-spacer" />
 
-        <button type="button" className="bb-all-businesses" onClick={onMisNegocios}>
+        <button type="button" className="bb-all-businesses" title="Mis negocios" aria-label="Mis negocios" onClick={onMisNegocios}>
           <span><BosseFinanceIcon name="home" size={18}/></span>
           <span>Mis negocios</span>
         </button>
@@ -141,7 +163,7 @@ return (
             <strong>{usuarioActivo || "Usuario"}</strong>
             <span>{rol || "Sin rol"}</span>
           </div>
-          <button type="button" onClick={onLogout} className="bb-logout-button" title="Cerrar sesión">
+          <button type="button" onClick={onLogout} className="bb-logout-button" title="Cerrar sesión" aria-label="Cerrar sesión">
             <BosseFinanceIcon name="logout" size={17}/>
           </button>
         </div>
@@ -174,7 +196,14 @@ return (
         </div>
       </div>
 
-      <div className="bb-platform-content">{children}</div>
+      <div className="bb-platform-content">
+        <nav className="bb-route-crumb" aria-label="Ruta actual">
+          <a href="/negocios" onClick={e=>linkClick(e,onMisNegocios)}>Mis negocios</a><span>›</span>
+          <a href={adminHref('inicio')} onClick={e=>linkClick(e,onAdministracion)}>{negocioNombre}</a><span>›</span>
+          {seccionActiva==='analisis'?<a href={financeHref('resumen')} onClick={e=>linkClick(e,()=>onFinanceSectionChange('resumen'))}>Análisis financiero</a>:<a href={adminHref('inicio')} onClick={e=>linkClick(e,onAdministracion)}>Administración</a>}
+          {parentSection&&<><span>›</span><a href={adminHref(parentSection)} onClick={e=>linkClick(e,()=>onAdminSectionChange(parentSection))}>{parentLabel}</a></>}
+          {routeLabel&&routeLabel!=='Administración'&&<><span>›</span><span aria-current="page">{routeLabel}</span></>}
+        </nav>{children}</div>
       <nav className="bb-bosse-mobile-dock" aria-label="Navegación móvil">
         <button type="button" className={seccionActiva==='administracion'?'active':''} onClick={onAdministracion}><span aria-hidden="true">▦</span>Administración</button>
         {puedeVerAnalisis && <button type="button" className={seccionActiva==='analisis'?'active':''} onClick={onAnalisis}><span aria-hidden="true">⌁</span>Análisis</button>}

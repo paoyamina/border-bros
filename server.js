@@ -25,7 +25,7 @@ const openai = process.env.OPENAI_API_KEY ? new OpenAI({apiKey:process.env.OPENA
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-BOSSE-Negocio']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-BOSSE-Negocio', 'Cache-Control', 'Pragma']
 }));
 
 // Aumentamos el límite para que pasen las fotos sin problema
@@ -201,6 +201,20 @@ const catalogManager=(req,res,next)=>canManageCatalog(req.catalogUser.role)?next
 const catalogId = x=>Number.isInteger(Number(x))&&Number(x)>0?Number(x):null;
 // --- RUTAS (API) ---
 
+// Restablecer una sesión desde una pestaña o enlace directo. Nunca devuelve contraseña.
+app.get('/api/sesion', (req,res,next)=>{
+  res.set('Cache-Control','no-store');
+  next();
+}, catalogAuth, async (req,res)=>{
+  try {
+    const real=await pool.query('SELECT u.id,u.nombre,u.usuario_login,u.negocio_id,COALESCE(r.nombre,u.rol) AS rol FROM usuarios u LEFT JOIN roles r ON r.id=u.rol_id WHERE u.id=$1 AND u.activo=true LIMIT 1',[req.catalogUser.id]);
+    if(!real.rows.length)return res.status(403).json({success:false,error:'Usuario sin acceso.'});
+    const usuario=real.rows[0];
+    const extras=await pool.query('SELECT negocio_id,nombre,rol FROM usuarios_negocios_bosse WHERE usuario_id=$1 AND activo=true AND negocio_id<>$2 ORDER BY nombre',[usuario.id,usuario.negocio_id]).catch(e=>{if(e.code==='42P01')return {rows:[]};throw e;});
+    return res.json({success:true,id:usuario.id,nombre:usuario.nombre,usuario_login:usuario.usuario_login,negocio_id:usuario.negocio_id,rol:normRole(usuario.rol),negocios:[{negocio_id:usuario.negocio_id,nombre:'BOSSE',rol:normRole(usuario.rol)},...extras.rows]});
+  } catch(e){console.error('Restaurar sesión:',e.code||'ERROR');return res.status(503).json({success:false,error:'No pudimos verificar tu sesión. Intenta nuevamente.'});}
+});
+
 const accessGuard=require('./bosse/access')({pool});
 app.use((req,res,next)=>{
  if(!req.path.startsWith('/api/')||req.path==='/api/login')return next();
@@ -341,7 +355,7 @@ app.post('/api/guardar-reporte', upload.array('fotos'), async (req, res) => {
       if(/^EGRESO_/.test(String(detalles.tipo||''))){
         if(!businessDate(detalles.fecha))return res.status(400).json({success:false,error:'Selecciona fecha de aplicación válida.'});
         const checkedCategory=await pool.query('SELECT id FROM categorias WHERE negocio_id=$1 AND LOWER(TRIM(nombre))=LOWER(TRIM($2))',[req.catalogUser.negocio,String(detalles.categoria||'').trim()]);
-        if(!checkedCategory.rows.length)return res.status(400).json({success:false,error:'La categoría no está autorizada en el negocio.'});
+        if(!checkedCategory.rows.length||esCategoriaRetirada(detalles.categoria))return res.status(400).json({success:false,error:'La categoría no está autorizada en el negocio.'});
         if(detalles.solicitud_proveedor_id){
           const check=await validSupplier(pool,req.catalogUser,{solicitud_proveedor_id:detalles.solicitud_proveedor_id}).catch(e=>e);
           if(check instanceof Error)return res.status(check.status||400).json({success:false,error:check.message});
@@ -353,7 +367,7 @@ app.post('/api/guardar-reporte', upload.array('fotos'), async (req, res) => {
         validateTpv(detalles.totalTarjetas,detalles.tpv_desglose);
         const entries=[...((Array.isArray(detalles.gastosCorteDetalle)&&detalles.gastosCorteDetalle)||[]).map(m=>({...m,kind:'GASTO'})),...((Array.isArray(detalles.reglamentosDetalle)&&detalles.reglamentosDetalle)||[]).map(m=>({...m,kind:'REGLAMENTO'}))].filter(m=>Number(m.monto_mxn)>0);
         for(const mov of entries){
-          await categoryForCut(pool,detalles.negocio_id,mov.kind);
+          await categoryForCut(pool,detalles.negocio_id,mov.kind,mov.proveedor);
           if(mov.solicitud_proveedor_id){
             const check=await validSupplier(pool,req.catalogUser,{solicitud_proveedor_id:mov.solicitud_proveedor_id}).catch(e=>e);
             if(check instanceof Error)return res.status(check.status||400).json({success:false,error:check.message});
@@ -487,8 +501,9 @@ const crearEgresoDesdeCorte = async ({
   const montoMxn = toNumber(movimiento.monto_mxn);
 
   if (montoMxn <= 0) return;
+  await client.query('SELECT pg_advisory_xact_lock(62517,$1::integer)',[negocioId]);
 
-  const categoria=await categoryForCut(client,negocioId,tipoMovimiento);
+  const categoria=await categoryForCut(client,negocioId,tipoMovimiento,movimiento.proveedor);
   const categoriaId=categoria.id;
   const supplierSelection=movimiento.solicitud_proveedor_id
     ? await validSupplier(client,{negocio:negocioId},{solicitud_proveedor_id:movimiento.solicitud_proveedor_id})
@@ -890,6 +905,28 @@ for (const movimiento of reglamentosDetalle) {
 });
 
 // Guardar egreso en PostgreSQL
+// Prevención de doble captura: no filtra por método de pago ni por origen.
+async function buscarDuplicadosEgreso(db,negocio,datos){
+  if(!businessDate(datos.fecha)||!Number(datos.categoria_id)||!Number.isFinite(Number(datos.monto_mxn))||Number(datos.monto_mxn)<=0) return [];
+  if(!datos.proveedor_id && !datos.solicitud_proveedor_id) return [];
+  const r=await db.query(`SELECT e.id,e.fecha::date AS fecha,e.tipo_egreso,e.divisa,e.monto_original,e.tipo_cambio,e.monto_mxn,
+    e.concepto,e.referencia,e.estatus,e.drive_folder_url,c.nombre AS categoria,p.nombre AS proveedor,u.nombre AS operador,
+    e.categoria_id,e.proveedor_id,e.solicitud_proveedor_id,e.cuenta_id,e.fecha_creacion
+    FROM egresos e LEFT JOIN categorias c ON c.id=e.categoria_id LEFT JOIN proveedores p ON p.id=e.proveedor_id
+    LEFT JOIN usuarios u ON u.id=e.usuario_crea_id
+    WHERE e.negocio_id=$1 AND e.fecha::date=$2::date AND e.categoria_id=$3
+      AND (($4::integer IS NOT NULL AND e.proveedor_id=$4) OR ($5::integer IS NOT NULL AND e.solicitud_proveedor_id=$5))
+      AND round(e.monto_mxn::numeric,2)=round($6::numeric,2)
+      AND upper(coalesce(e.estatus,'REGISTRADO')) NOT IN ('CANCELADO','CANCELADA')
+      AND ($7::integer IS NULL OR e.id<>$7) ORDER BY e.id`,
+    [negocio,datos.fecha,datos.categoria_id,datos.proveedor_id||null,datos.solicitud_proveedor_id||null,datos.monto_mxn,datos.excluir_id||null]);
+  return r.rows;
+}
+app.post('/api/egresos/duplicados',async(req,res)=>{
+  try{const d=await buscarDuplicadosEgreso(pool,req.catalogUser.negocio,req.body);res.json({success:true,duplicados:d});}
+  catch(e){res.status(500).json({success:false,error:'No fue posible verificar duplicados.'});}
+});
+
 app.post('/api/egresos', async (req, res) => {
   try {
     const {
@@ -925,13 +962,20 @@ app.post('/api/egresos', async (req, res) => {
     if(!['efectivo','bancos','banca'].includes(String(tipo_egreso||'').toLowerCase()))return res.status(400).json({success:false,error:'Tipo de egreso inválido.'});
     if(!Number.isFinite(Number(monto_mxn))||Number(monto_mxn)<=0||!Number.isFinite(Number(monto_original))||Number(monto_original)<=0)
       return res.status(400).json({success:false,error:'El monto debe ser mayor que cero.'});
-    const cat=await pool.query('SELECT id FROM categorias WHERE id=$1 AND negocio_id=$2',[categoria_id,req.catalogUser.negocio]);
-    if(!cat.rows.length)return res.status(400).json({success:false,error:'Selecciona una categoría autorizada.'});
+    const cat=await pool.query('SELECT id,nombre FROM categorias WHERE id=$1 AND negocio_id=$2',[categoria_id,req.catalogUser.negocio]);
+    if(!cat.rows.length||esCategoriaRetirada(cat.rows[0].nombre))return res.status(400).json({success:false,error:'Selecciona una categoría autorizada.'});
     const selected=await validSupplier(pool,req.catalogUser,{proveedor_id,solicitud_proveedor_id}).catch(e=>e);
     if(selected instanceof Error)return res.status(selected.status||400).json({success:false,error:selected.message});
     const client=await pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(62517,$1::integer)',[negocioId]);
+      const duplicados=await buscarDuplicadosEgreso(client,negocioId,{fecha,categoria_id,monto_mxn,...selected});
+      const confirmados=Array.isArray(req.body.duplicados_confirmados)?req.body.duplicados_confirmados.map(Number):[];
+      if(duplicados.some(d=>!confirmados.includes(Number(d.id)))){
+        await client.query('ROLLBACK');
+        return res.status(409).json({success:false,codigo:'EGRESO_DUPLICADO',duplicados,error:'Revisa los egresos coincidentes antes de guardar.'});
+      }
       const result = await client.query(
       `
         INSERT INTO egresos (
@@ -975,7 +1019,7 @@ app.post('/api/egresos', async (req, res) => {
         concepto,
         cuenta_id || null,
         referencia || null,
-        usuario_crea_id || null,
+        req.catalogUser.id,
         drive_folder_id || null,
         drive_folder_url || null,
         estatus || "REGISTRADO"
@@ -985,8 +1029,8 @@ app.post('/api/egresos', async (req, res) => {
         await registrarHistorialEgreso({
       egresoId: result.rows[0].id,
       accion: "CREADO",
-      usuarioId: usuario_crea_id,
-      datosNuevos: result.rows[0],
+      usuarioId: req.catalogUser.id,
+      datosNuevos: {...result.rows[0],duplicados_confirmados:duplicados.map(d=>d.id)},
       cliente: client,
     });
     await client.query('COMMIT');
@@ -1665,6 +1709,7 @@ const sincronizarMovimientos = async ({
   tipoMovimiento,
   movimientos,
 }) => {
+  await client.query('SELECT pg_advisory_xact_lock(62517,$1::integer)',[negocioId]);
   const movimientosNuevos = Array.isArray(movimientos)
     ? movimientos
     : [];
@@ -1686,7 +1731,7 @@ const sincronizarMovimientos = async ({
 
     referenciasConservadas.push(referenciaNueva);
 
-    const cat=await categoryForCut(client,negocioId,tipoMovimiento);
+    const cat=await categoryForCut(client,negocioId,tipoMovimiento,movimiento.proveedor);
     const categoriaId=cat.id;
     const supplierSelection=movimiento.solicitud_proveedor_id
       ? await validSupplier(client,{negocio:negocioId},{solicitud_proveedor_id:movimiento.solicitud_proveedor_id})
@@ -3121,8 +3166,8 @@ const previousEgreso = previousResult.rows[0];
     if (!businessDate(fecha)) {
       return res.status(400).json({success:false,error:'Selecciona una fecha de aplicación válida.'});
     }
-    const cat=await pool.query('SELECT id FROM categorias WHERE id=$1 AND negocio_id=$2',[categoria_id,req.catalogUser.negocio]);
-    if(!cat.rows.length)return res.status(400).json({success:false,error:'Categoría no autorizada.'});
+    const cat=await pool.query('SELECT id,nombre FROM categorias WHERE id=$1 AND negocio_id=$2',[categoria_id,req.catalogUser.negocio]);
+    if(!cat.rows.length||(esCategoriaRetirada(cat.rows[0].nombre)&&Number(categoria_id)!==Number(previousEgreso.categoria_id)))return res.status(400).json({success:false,error:'Categoría no autorizada.'});
     const selected=await validSupplier(pool,req.catalogUser,{
       proveedor_id:proveedor_id || ((!req.body.solicitud_proveedor_id&&!previousEgreso.solicitud_proveedor_id)?previousEgreso.proveedor_id:null),
       solicitud_proveedor_id:proveedor_id?null:(req.body.solicitud_proveedor_id||previousEgreso.solicitud_proveedor_id)
@@ -3734,14 +3779,14 @@ app.post('/api/inversiones-socios', upload.single('comprobante'), async (req, re
       });
     }
 
-    if (!fecha) {
+    if (!businessDate(fecha) || !["Adelanto","Devolución"].includes(tipo_movimiento||"Adelanto")) {
       return res.status(400).json({
         success: false,
         error: 'La fecha es obligatoria.'
       });
     }
 
-    if (!monto || Number(monto) <= 0) {
+    if (!Number.isFinite(Number(monto)) || Number(monto) <= 0) {
       return res.status(400).json({
         success: false,
         error: 'El monto debe ser mayor a cero.'
@@ -3838,6 +3883,38 @@ RETURNING *
   }
 });
 
+// Edición y cancelación sin eliminar movimientos ni alterar GM/GPM.
+app.get('/api/inversiones-socios/:id/historial',async(req,res)=>{
+  try{const r=await pool.query(`SELECT h.*,u.nombre AS usuario FROM bosse_adelantos_historial h LEFT JOIN usuarios u ON u.id=h.usuario_id WHERE h.negocio_id=$1 AND h.movimiento_id=$2 ORDER BY h.id DESC`,[req.catalogUser.negocio,req.params.id]);res.json({success:true,historial:r.rows});}
+  catch(e){res.status(500).json({success:false,error:'No se pudo consultar el historial.'});}
+});
+async function modificarAdelanto(req,res,cancelar){
+  const id=catalogId(req.params.id),negocio=req.catalogUser.negocio;
+  if(!id)return res.status(400).json({success:false,error:'Movimiento inválido.'});
+  const motivo=String(req.body.motivo||'').trim();
+  if(!motivo)return res.status(400).json({success:false,error:'Indica el motivo del cambio.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const r=await client.query('SELECT * FROM inversiones_socios WHERE id=$1 AND negocio_id=$2 FOR UPDATE',[id,negocio]);
+    const antes=r.rows[0];
+    if(!antes||antes.bosse_cancelado){await client.query('ROLLBACK');return res.status(409).json({success:false,error:'Movimiento inexistente o cancelado.'});}
+    let result;
+    if(cancelar)result=await client.query('UPDATE inversiones_socios SET bosse_cancelado=true WHERE id=$1 AND negocio_id=$2 RETURNING *',[id,negocio]);
+    else{
+      const {fecha,tipo_movimiento,metodo_pago,cuenta_origen,monto,comentario}=req.body;
+      if(!businessDate(fecha)||!['Adelanto','Devolución'].includes(tipo_movimiento)||!['Banco','Efectivo'].includes(metodo_pago)||!Number.isFinite(Number(monto))||Number(monto)<=0){await client.query('ROLLBACK');return res.status(400).json({success:false,error:'Fecha, tipo, método o monto inválido.'});}
+      result=await client.query('UPDATE inversiones_socios SET fecha=$1,tipo_movimiento=$2,metodo_pago=$3,cuenta_origen=$4,monto=$5,comentario=$6 WHERE id=$7 AND negocio_id=$8 RETURNING *',[fecha,tipo_movimiento,metodo_pago,cuenta_origen||null,monto,comentario||null,id,negocio]);
+    }
+    await client.query('INSERT INTO bosse_adelantos_historial(negocio_id,movimiento_id,usuario_id,accion,motivo,antes,despues) VALUES($1,$2,$3,$4,$5,$6,$7)',[negocio,id,req.catalogUser.id,cancelar?'CANCELADO':'EDITADO',motivo,JSON.stringify(antes),JSON.stringify(result.rows[0])]);
+    await client.query('COMMIT');res.json({success:true,inversion:result.rows[0]});
+  }catch(e){await client.query('ROLLBACK');res.status(500).json({success:false,error:'No se pudo modificar el movimiento.'});}finally{client.release();}
+}
+app.put('/api/inversiones-socios/:id',catalogManager,(req,res)=>modificarAdelanto(req,res,false));
+app.put('/api/inversiones-socios/:id/cancelar',catalogManager,(req,res)=>modificarAdelanto(req,res,true));
+
+function esCategoriaRetirada(nombre){return ['reglamento','reglamentos','reglamentos / interventor'].includes(String(nombre||'').trim().toLowerCase());}
+
 app.get('/api/categorias', async (req, res) => {
   try {
     const negocioId = Number(req.query.negocio_id);
@@ -3854,9 +3931,10 @@ app.get('/api/categorias', async (req, res) => {
         SELECT id, nombre
         FROM categorias
         WHERE negocio_id = $1
+          AND ($2::boolean OR lower(trim(nombre)) NOT IN ('reglamento','reglamentos','reglamentos / interventor'))
         ORDER BY nombre ASC
       `,
-      [negocioId]
+      [negocioId, req.query.incluir_historicas === 'true']
     );
 
     res.json({
@@ -3894,6 +3972,7 @@ app.post('/api/categorias/buscar-o-crear', async (req, res) => {
     }
 
     const nombreLimpio = nombre.trim();
+    if(esCategoriaRetirada(nombreLimpio)) return res.status(400).json({success:false,error:'Reglamentos ya no es una categoría de captura.'});
 
     const existente = await pool.query(
       `
@@ -3929,7 +4008,7 @@ app.post('/api/categorias/buscar-o-crear', async (req, res) => {
 });
 
 app.post('/api/categorias/catalogo', catalogAuth, catalogManager,async(req,res)=>{
-  const nombre=String(req.body.nombre||'').trim();if(nombre.length<2||nombre.length>150)return res.status(400).json({success:false,error:'Nombre inválido.'});
+  const nombre=String(req.body.nombre||'').trim();if(esCategoriaRetirada(nombre))return res.status(400).json({success:false,error:'Reglamentos ya no es una categoría de captura.'});if(nombre.length<2||nombre.length>150)return res.status(400).json({success:false,error:'Nombre inválido.'});
   try{const found=await pool.query('SELECT id,nombre FROM categorias WHERE negocio_id=$1 AND LOWER(TRIM(nombre))=LOWER(TRIM($2))',[req.catalogUser.negocio,nombre]);
     if(found.rows.length)return res.json({success:true,categoria:found.rows[0],creado:false});
     const r=await pool.query('INSERT INTO categorias(negocio_id,nombre) VALUES($1,$2) RETURNING id,nombre',[req.catalogUser.negocio,nombre]);return res.json({success:true,categoria:r.rows[0],creado:true});
@@ -3937,6 +4016,7 @@ app.post('/api/categorias/catalogo', catalogAuth, catalogManager,async(req,res)=
 });
 app.patch('/api/categorias/catalogo/:id', catalogAuth, catalogManager,async(req,res)=>{
   const nombre=String(req.body.nombre||'').trim(),id=catalogId(req.params.id);
+  if(esCategoriaRetirada(nombre))return res.status(400).json({success:false,error:'Reglamentos ya no es una categoría de captura.'});
   if(!id||nombre.length<2||nombre.length>150)return res.status(400).json({success:false,error:'Nombre o categoría inválidos.'});
   try{
     const dup=await pool.query('SELECT id FROM categorias WHERE negocio_id=$1 AND LOWER(TRIM(nombre))=LOWER(TRIM($2)) AND id<>$3',[req.catalogUser.negocio,nombre,id]);
@@ -6856,95 +6936,20 @@ function obtenerPeriodoComparable(
         (1000 * 60 * 60 * 24)
     );
 
-  // ----------------------------------------------------------
-  // CASO 1:
-  // Semana financiera completa viernes -> jueves
-  // ----------------------------------------------------------
-
-  const esSemanaFinanciera =
-    diferenciaDias === 6 &&
-    inicio.getUTCDay() === 5;
-
-  if (esSemanaFinanciera) {
-    return {
-      tipo: "SEMANA_ANTERIOR",
-
-      fecha_inicio:
-        fechaISO(
-          sumarDias(inicio, -7)
-        ),
-
-      fecha_fin:
-        fechaISO(
-          sumarDias(fin, -7)
-        ),
-
-      descripcion:
-        "Semana financiera anterior",
-    };
+  if (diferenciaDias === 6 && inicio.getUTCDay() === 4) {
+    return {tipo:'SEMANA_ANTERIOR',fecha_inicio:fechaISO(sumarDias(inicio,-7)),fecha_fin:fechaISO(sumarDias(fin,-7)),descripcion:'Semana financiera anterior'};
   }
-
-  // ----------------------------------------------------------
-  // CASO 2:
-  // Periodo que comienza el día 1 del mes.
-  //
-  // 1-19 agosto -> 1-19 julio
-  // 1-31 agosto -> 1-31 julio
-  // ----------------------------------------------------------
-
-  if (inicio.getUTCDate() === 1) {
-    const anioAnterior =
-      inicio.getUTCMonth() === 0
-        ? inicio.getUTCFullYear() - 1
-        : inicio.getUTCFullYear();
-
-    const mesAnterior =
-      inicio.getUTCMonth() === 0
-        ? 11
-        : inicio.getUTCMonth() - 1;
-
-    const inicioAnterior =
-      new Date(
-        Date.UTC(
-          anioAnterior,
-          mesAnterior,
-          1
-        )
-      );
-
-    const ultimoDiaAnterior =
-      ultimoDiaMesUTC(
-        anioAnterior,
-        mesAnterior
-      );
-
-    const diaComparable =
-      Math.min(
-        fin.getUTCDate(),
-        ultimoDiaAnterior
-      );
-
-    const finAnterior =
-      new Date(
-        Date.UTC(
-          anioAnterior,
-          mesAnterior,
-          diaComparable
-        )
-      );
-
-    return {
-      tipo: "MES_COMPARABLE",
-
-      fecha_inicio:
-        fechaISO(inicioAnterior),
-
-      fecha_fin:
-        fechaISO(finAnterior),
-
-      descripcion:
-        "Mismo punto del mes anterior",
-    };
+  const primerJueves = (year,month) => {
+    const d = new Date(Date.UTC(year,month,1));
+    return sumarDias(d,(4-d.getUTCDay()+7)%7);
+  };
+  const comienzo = primerJueves(inicio.getUTCFullYear(),inicio.getUTCMonth());
+  const siguiente = primerJueves(inicio.getUTCFullYear(),inicio.getUTCMonth()+1);
+  if (fechaISO(inicio) === fechaISO(comienzo) && fin < siguiente) {
+    const anterior = primerJueves(inicio.getUTCFullYear(),inicio.getUTCMonth()-1);
+    const ultimo = sumarDias(comienzo,-1);
+    const comparable = fechaISO(fin)===fechaISO(sumarDias(siguiente,-1)) ? ultimo : sumarDias(anterior,diferenciaDias);
+    return {tipo:'MES_COMPARABLE',fecha_inicio:fechaISO(anterior),fecha_fin:fechaISO(comparable>ultimo?ultimo:comparable),descripcion:'Mes financiero anterior comparable'};
   }
 
   // ----------------------------------------------------------
@@ -7023,22 +7028,10 @@ app.get('/api/analisis-financiero', async (req, res) => {
       });
     }
 
-    const hoy = new Date();
-
-    const primerDiaMes = new Date(
-      hoy.getFullYear(),
-      hoy.getMonth(),
-      1
-    )
-      .toISOString()
-      .split('T')[0];
-
-    const fechaHoy = hoy
-      .toISOString()
-      .split('T')[0];
-
-    const fechaInicio = fecha_inicio || primerDiaMes;
-    const fechaFin = fecha_fin || fechaHoy;
+    const calendario=await pool.query("SELECT ((now() AT TIME ZONE 'America/Tijuana')-interval '5 hours')::date::text AS hoy,public.bosse_primer_jueves(public.bosse_mes_financiero(((now() AT TIME ZONE 'America/Tijuana')-interval '5 hours')::date))::text AS inicio");
+    const fechaInicio=fecha_inicio||calendario.rows[0].inicio;
+    const fechaFin=fecha_fin||calendario.rows[0].hoy;
+    if(!businessDate(fechaInicio)||!businessDate(fechaFin)||fechaInicio>fechaFin)return res.status(400).json({success:false,error:'Periodo inválido.'});
     const periodoComparable =
   obtenerPeriodoComparable(
     fechaInicio,
@@ -7504,14 +7497,20 @@ const principalesCambiosEgresos =
 
     const semanalResult = await pool.query(
   `
-  SELECT *
-  FROM vw_analisis_resumen_semanal
-
-  WHERE negocio_id = $1
-    AND semana_inicio <= $3::date
-    AND semana_fin >= $2::date
-
-  ORDER BY semana_inicio
+  WITH r AS (
+    SELECT negocio_id, semana_inicio, semana_fin,
+      SUM(ingresos) AS ingresos, SUM(egresos) AS egresos, SUM(nomina) AS nomina,
+      SUM(resultado_cambiario) AS resultado_cambiario, SUM(gm) AS gm
+    FROM vw_analisis_resumen_diario
+    WHERE negocio_id=$1 AND fecha_financiera BETWEEN $2::date AND $3::date
+    GROUP BY negocio_id, semana_inicio, semana_fin
+  )
+  SELECT r.*,
+    CASE WHEN ((now() AT TIME ZONE 'America/Tijuana')-interval '5 hours')::date <= semana_fin+7 THEN NULL
+      WHEN ingresos=0 THEN 0 ELSE gm/ingresos*100 END AS gpm,
+    CASE WHEN ((now() AT TIME ZONE 'America/Tijuana')-interval '5 hours')::date <= semana_fin+7 THEN 'PROVISIONAL' ELSE 'CONSOLIDADA' END AS estado_periodo,
+    (((now() AT TIME ZONE 'America/Tijuana')-interval '5 hours')::date <= semana_fin+7) AS egresos_pendientes
+  FROM r ORDER BY semana_inicio
   `,
   [
     negocioId,
@@ -7682,6 +7681,7 @@ WHERE negocio_id = $1
         ON i.socio_id = s.id
         AND i.negocio_id = $1
         AND i.fecha BETWEEN $2::date AND $3::date
+        AND NOT i.bosse_cancelado
 
       WHERE s.activo = TRUE
 
@@ -7728,6 +7728,7 @@ WHERE negocio_id = $1
 
           saldo_adelantos:
             adelantos - devoluciones,
+          pendiente_por_pagar: participacion - adelantos + devoluciones,
 
           tiene_adelanto:
             adelantos > devoluciones,
@@ -7872,6 +7873,7 @@ const diferenciaNominaPct =
 
       resumen: {
         total_ingresos: totalIngresos,
+        diferencia_caja: ingresosDetalleResult.rows.reduce((sum,row)=>sum+Number(row.diferencia||0),0),
         total_egresos: totalEgresos,
 
         total_nomina: totalNomina,
@@ -8741,7 +8743,7 @@ app.post(
         "Participación GM",
         "Adelantos",
         "Devoluciones",
-        "Saldo adelantos",
+        "Total a repartir",
       ];
 
       estilizarEncabezado(
@@ -8765,9 +8767,7 @@ app.post(
               moneda(
                 socio.devoluciones
               ),
-              moneda(
-                socio.saldo_adelantos
-              ),
+              moneda(socio.pendiente_por_pagar),
             ]);
 
           fila.getCell(2).numFmt =
@@ -9401,6 +9401,8 @@ app.post(
             );
 
           doc.moveDown(0.7);
+          doc.font('Helvetica').fontSize(9).text('Total a repartir: '+formatoMonedaPdf(socio.pendiente_por_pagar),55,doc.y,{width:480,align:'right'});
+          doc.moveDown(0.4);
         });
       }
 
@@ -12334,7 +12336,7 @@ async function borderBroForecasting({negocioId,fechaFin,semanas=4}) {
     WHERE negocio_id=$1
       AND incluir_calculo=TRUE
       AND fecha_financiera >= ($2::date - INTERVAL '210 days')
-      AND semana_fin::date <= LEAST($2::date, (NOW() AT TIME ZONE 'America/Tijuana')::date - 1)
+      AND semana_fin::date <= LEAST($2::date, ((NOW() AT TIME ZONE 'America/Tijuana')-interval '5 hours')::date - 1)
     GROUP BY semana_inicio,semana_fin
     ORDER BY semana_inicio DESC LIMIT 26
   `,[negocioId,fechaFin]);
@@ -12927,8 +12929,7 @@ REGLAS OBLIGATORIAS:
   "analizar_ingresos" con "comparar_periodos" cuando sea
   necesario.
 
-- No confundas total_ingresos con venta_ticket. Trata cada
-  métrica según el significado que devuelve BOSSE.
+- El ingreso reconocido total_ingresos es venta_ticket + total_cover. La diferencia de caja es informativa y no modifica GM ni GPM. No sumes el cover otra vez.
 
 - Si existen diferencias en los cortes, repórtalas como
   diferencias registradas. No asumas robo, faltante,

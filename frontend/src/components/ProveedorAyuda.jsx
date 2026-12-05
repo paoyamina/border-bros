@@ -34,7 +34,7 @@ export default function ProveedorAyuda({nombre,negocioId,proveedores=[],solicitu
             const combos=data.combinaciones||[];
             setMemoria(combos);
             memoryCallback.current(combos);
-            if(combos.length===1)callback.current(combos[0],true);
+
           }
         }else{
           const response=await apiFetch(`${API_BASE_URL}/api/proveedores/sugerencias?negocio_id=${negocioId}&nombre=${encodeURIComponent(q)}`,{headers:headers()});
@@ -64,8 +64,10 @@ export default function ProveedorAyuda({nombre,negocioId,proveedores=[],solicitu
   if(exact)return <div className="bosse-supplier-helper" aria-live="polite">
     <small>✓ Proveedor del catálogo {buscando?'· Consultando combinaciones…':''}</small>
     {memoria.length>0&&<>
-      <small style={{display:'block',marginTop:5}}>Combinaciones autorizadas por contador o gobernador:</small>
-      <div className="bosse-supplier-suggestions">{memoria.map(item=><button type="button" key={item.id} onClick={()=>callback.current(item,false)} title="Aplicar categoría y concepto aprobados">{item.categoria} · {item.concepto}</button>)}</div>
+      <small style={{display:'block',marginTop:5}}>Categorías sugeridas (selección independiente):</small>
+      <div className="bosse-supplier-suggestions">{[...new Map(memoria.slice().reverse().map(x=>[x.categoria_id,x])).values()].map(item=><button type="button" key={item.categoria_id} onClick={()=>callback.current({categoria:item.categoria},false)}>{item.categoria} · {item.fuente==='HISTORIAL'?'Historial':'Aprobada'}</button>)}</div>
+      <small style={{display:'block',marginTop:5}}>Conceptos sugeridos:</small>
+      <div className="bosse-supplier-suggestions">{[...new Map(memoria.slice().reverse().map(x=>[x.concepto.toLowerCase(),x])).values()].map(item=><button type="button" key={item.concepto} onClick={()=>callback.current({concepto:item.concepto},false)}>{item.concepto} · {item.fuente==='HISTORIAL'?'Historial':'Aprobado'}</button>)}</div>
     </>}
     {estado&&<div className="bosse-supplier-info">{estado}</div>}
   </div>;

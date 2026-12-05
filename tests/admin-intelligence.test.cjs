@@ -9,9 +9,9 @@ test('fecha de aplicación: rechaza fechas inválidas',()=>{
  assert.equal(businessDate('2026-02-30'),false);
  assert.equal(businessDate('2026-11-16'),true);
 });
-test('semana viernes-jueves, incluyendo cambio de mes',()=>{
- assert.deepEqual(fridayWeek('2026-11-16'),{inicio:'2026-11-13',fin:'2026-11-19'});
- assert.deepEqual(fridayWeek('2026-10-01'),{inicio:'2026-09-25',fin:'2026-10-01'});
+test('semana jueves-miércoles, incluyendo cambio de mes',()=>{
+ assert.deepEqual(fridayWeek('2026-11-16'),{inicio:'2026-11-12',fin:'2026-11-18'});
+ assert.deepEqual(fridayWeek('2026-10-01'),{inicio:'2026-10-01',fin:'2026-10-07'});
 });
 test('proveedor aprobado debe existir en mismo negocio y estar activo',async()=>{
  const queries=[];
@@ -33,6 +33,7 @@ test('reglamentos se asignan únicamente a Servicios',async()=>{
  const db={query:async()=>({rows:[{id:4,nombre:'Servicios'},{id:8,nombre:'Gastos Corte'}]})};
  assert.deepEqual(await categoryForCut(db,8,'REGLAMENTO'),{id:4,nombre:'Servicios'});
  assert.deepEqual(await categoryForCut(db,8,'GASTO'),{id:8,nombre:'Gastos Corte'});
+ assert.deepEqual(await categoryForCut(db,8,'GASTO','Reglamentos / Interventor'),{id:4,nombre:'Servicios'});
 });
 test('no inventa categorías cuando faltan',async()=>{
  await assert.rejects(categoryForCut({query:async()=>({rows:[]})},8,'GASTO'),/Falta la categoría/);

@@ -1,6 +1,7 @@
 import React from "react";
+import { linkClick } from "../utils/borderNavigation";
 
-function SelectorNegocio({ usuarioActivo, rol, onSeleccionarBosse, negocios=[], onLogout }) {
+function SelectorNegocio({ usuarioActivo, rol, onSeleccionarBosse, negocios=[], onLogout, businessHref }) {
   return (
     <div className="bb-business-home">
       <header className="bb-business-home-header">
@@ -22,14 +23,14 @@ function SelectorNegocio({ usuarioActivo, rol, onSeleccionarBosse, negocios=[], 
         </p>
 
         <div className="bb-business-grid">
-          {negocios.map(business=><button key={business.negocio_id} type="button" className="bb-business-card" onClick={()=>onSeleccionarBosse(business)}>
+          {negocios.map(business=><a key={business.negocio_id} className="bb-business-card bb-real-link" href={businessHref(business)} onClick={e=>linkClick(e,()=>onSeleccionarBosse(business))}>
             <div className="bb-business-card-topline">
               <span className="bb-status-dot" />
               <span>Activo</span>
             </div>
 
             <div className="bb-business-card-logo">
-              <img src="/Logo_BOSSE.png" alt="BOSSE Tijuana" />
+              {String(business.nombre).trim().toUpperCase()==="BOSSE"?<img src="/Logo_BOSSE.png" alt="BOSSE Tijuana" />:business.logo_url?<img src={business.logo_url} alt={business.nombre}/>:<strong className="bb-business-text-logo">{business.nombre}</strong>}
             </div>
 
             <div className="bb-business-card-footer">
@@ -39,7 +40,7 @@ function SelectorNegocio({ usuarioActivo, rol, onSeleccionarBosse, negocios=[], 
               </div>
               <span className="bb-business-arrow">→</span>
             </div>
-          </button>)}
+          </a>)}
           {!negocios.length&&<p>No tienes negocios asignados.</p>}
         </div>
 

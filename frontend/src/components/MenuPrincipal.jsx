@@ -1,4 +1,5 @@
 import React from "react";
+import { linkClick } from "../utils/borderNavigation";
 
 const permisosPorRol = {
   socio: [
@@ -84,7 +85,7 @@ function puedeVerEgresos(rol) {
   );
 }
 
-function MenuPrincipal({ usuarioActivo, rol, onSeleccionarFormulario, onLogout }) {
+function MenuPrincipal({ usuarioActivo, rol, onSeleccionarFormulario, onLogout, adminHref }) {
   const modulos = [
     {
       id: "caja",
@@ -225,11 +226,10 @@ function MenuPrincipal({ usuarioActivo, rol, onSeleccionarFormulario, onLogout }
       <section className="bosse-luxury-modules">
         <div className="bosse-luxury-grid">
           {modulos.map((modulo, index) => (
-            <button
-              type="button"
+            <a href={adminHref(modulo.id)}
               key={modulo.id}
               className={`bosse-luxury-card bosse-luxury-card-${modulo.id}`}
-              onClick={modulo.onClick}
+              onClick={e=>linkClick(e,modulo.onClick)}
               style={{
                 backgroundImage: `
                   linear-gradient(
@@ -259,7 +259,7 @@ function MenuPrincipal({ usuarioActivo, rol, onSeleccionarFormulario, onLogout }
               <span className="bosse-luxury-card-arrow" aria-hidden="true">
                 →
               </span>
-            </button>
+            </a>
           ))}
         </div>
       </section>

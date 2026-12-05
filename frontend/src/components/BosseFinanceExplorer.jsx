@@ -1,3 +1,4 @@
+import {financialWeek,financialMonthKey,financialMonthWeeks} from '../utils/financialWeek';
 import React, { useEffect, useMemo, useState } from 'react';
 import BosseFinanceIcon from './BosseFinanceIcon';
 import './BosseFinanceExplorerFiltersApproved.css';
@@ -110,9 +111,11 @@ const activeFilterNames = {
 export default function BosseFinanceExplorer({
   rows = [], filteredRows = [], filters = EMPTY_EXPLORER_FILTERS, onFiltersChange,
   onReset, hide = false, selected, onOpen, detailSlot,
-  onExport, fechaInicio = '', fechaFin = '', totalOficial = {}
+  onExport, fechaInicio = '', fechaFin = '', totalOficial = {}, grouping = 'total'
 }) {
   const [sort, setSort] = useState('fecha-desc');
+  const [groupBy,setGroupBy] = useState(grouping==='total'?'none':grouping);
+  useEffect(()=>setGroupBy(grouping==='total'?'none':grouping),[grouping]);
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -143,7 +146,19 @@ export default function BosseFinanceExplorer({
     }
   };
   const closeFullDetail = () => setFullDetailOpen(false);
-  const sorted = useMemo(() => sortFinanceMovements(filteredRows, sort), [filteredRows, sort]);
+  const keyFor = row => groupBy==='semana' ? financialWeek(row.fecha)?.inicio || 'Sin fecha' : groupBy==='dia' ? row.fecha || 'Sin fecha' : groupBy==='categoria' ? row.categoria || 'Sin categoría' : groupBy==='proveedor' ? row.proveedor || 'Sin proveedor' : '';
+  const groups = new Map();
+  const ordered = sortFinanceMovements(filteredRows,sort);
+  ordered.forEach(row=>{const k=keyFor(row);if(!groups.has(k))groups.set(k,{rows:[],ingresos:0,egresos:0});const g=groups.get(k);g.rows.push(row);g[row.type==='Ingreso'?'ingresos':'egresos']+=amount(row.monto);});
+  const groupKeys=[...groups.keys()].sort((a,b)=>groupBy==='semana'||groupBy==='dia'?b.localeCompare(a):collation(a,b));
+  const sorted=groupBy==='none'?ordered:groupKeys.flatMap(k=>groups.get(k).rows);
+  const groupLabel = key => {
+    if(groupBy==='semana' && financialWeek(key)){
+      const week=financialWeek(key);const month=financialMonthKey(key);const i=financialMonthWeeks(month).findIndex(w=>w.inicio===key)+1;
+      return `Semana ${i} · ${displayDate(week.inicio<fechaInicio?fechaInicio:week.inicio)} — ${displayDate(week.fin>fechaFin?fechaFin:week.fin)}`;
+    }
+    return groupBy==='dia'?displayDate(key):key;
+  };
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const visible = sorted.slice((Math.min(page, pages) - 1) * pageSize, Math.min(page, pages) * pageSize);
   const incomes = filteredRows.filter(row => row.type === 'Ingreso').reduce((n, row) => n + amount(row.monto), 0);
@@ -160,7 +175,7 @@ export default function BosseFinanceExplorer({
   const differenceExpense = amount(totalOficial.total_egresos) - expenses;
   const discrepancy = isCompletePeriod && (Math.abs(differenceIncome) > 0.011 || Math.abs(differenceExpense) > 0.011);
   const update = (field, value) => onFiltersChange({ ...filters, [field]: value });
-  useEffect(() => setPage(1), [filters, pageSize, sort]);
+  useEffect(() => setPage(1), [filters, pageSize, sort,groupBy]);
   // En vista dividida, Esc cierra el inspector como antes.
   // En tabla completa, Esc solo cierra la ficha superpuesta y conserva la selección.
   useEffect(() => {
@@ -277,6 +292,9 @@ export default function BosseFinanceExplorer({
             <button type="button" onClick={() => onExport('pdf')} disabled={hide}><BosseFinanceIcon name="pdf" size={17}/> PDF filtrado</button>
             <button type="button" onClick={() => onExport('excel')} disabled={hide}><BosseFinanceIcon name="excel" size={17}/> Excel filtrado</button>
           </div>
+          <label className="be-x-stage2-sort">Agrupar por
+            <select aria-label="Agrupar movimientos" value={groupBy} onChange={e=>setGroupBy(e.target.value)}><option value="none">Sin agrupación</option><option value="semana">Semana financiera</option><option value="dia">Día financiero</option><option value="categoria">Categoría</option><option value="proveedor">Proveedor</option></select>
+          </label>
           <label className="be-x-stage2-sort">Ordenar por
             <select aria-label="Ordenar por" value={sort} onChange={e => setSort(e.target.value)}>
               <option value="fecha-desc">Fecha más reciente</option>
@@ -317,7 +335,9 @@ export default function BosseFinanceExplorer({
                 {showColumn('status') && <th scope="col">Estado</th>}
                 {showColumn('action') && <th scope="col">Ver</th>}
               </tr></thead>
-              <tbody>{visible.map(row => <tr key={row.key} className={selected?.key === row.key ? 'be-x-selected' : ''}>
+              <tbody>{visible.map((row,index) => <React.Fragment key={row.key}>
+                {groupBy!=='none' && (index===0 || keyFor(visible[index-1])!==keyFor(row)) && <tr><td colSpan={visibleColumns.length} data-label="Grupo" style={{fontWeight:600,background:'var(--be-soft, var(--be-card))'}}>{groupLabel(keyFor(row))} · {groups.get(keyFor(row)).rows.length} registros · Ingresos {showValue(groups.get(keyFor(row)).ingresos)} · Egresos {showValue(groups.get(keyFor(row)).egresos)}</td></tr>}
+                <tr className={selected?.key === row.key ? 'be-x-selected' : ''}>
                 {showColumn('date') && <td data-label="Fecha" className="be-x-cell-date" title={row.fecha}>{displayDate(row.fecha)}</td>}
                 {showColumn('folio') && <td data-label="Folio" className="be-x-cell-folio"><strong title={row.folio}>{row.folio}</strong></td>}
                 {showColumn('type') && <td data-label="Tipo"><span className={`be-type ${row.type === 'Ingreso' ? 'income' : 'expense'}`}>{row.type}</span></td>}
@@ -328,7 +348,7 @@ export default function BosseFinanceExplorer({
                 {showColumn('amount') && <td data-label="Importe" className={`be-x-amount ${row.type === 'Ingreso' ? 'be-positive' : 'be-negative'}`}>{hide ? '••••••' : `${row.type === 'Ingreso' ? '+' : '−'}${fmt(row.monto)}`}</td>}
                 {showColumn('status') && <td data-label="Estado"><span className={`be-x-status ${row.status && row.status !== '—' ? 'be-x-has-status' : ''}`}>{row.status && row.status !== '—' ? row.status : 'Sin dato'}</span></td>}
                 {showColumn('action') && <td data-label="Ver"><button type="button" className="be-x-open" aria-label={`Ver detalle de ${row.folio}`} onClick={e => openRecord(row, e.currentTarget)}><BosseFinanceIcon name="eye" size={17}/> Ver</button></td>}
-              </tr>)}</tbody>
+              </tr></React.Fragment>)}</tbody>
             </table>
           </div>
         </> : <div className="be-x-empty"><strong>Sin resultados con estos filtros.</strong><p>Prueba otro concepto o elimina alguno de los filtros seleccionados.</p><button type="button" onClick={onReset}>Mostrar todos los movimientos</button></div>}

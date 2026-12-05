@@ -1,0 +1,86 @@
+/* Mejoras de navegación sin cambiar el diseño de acceso ni portafolio. */
+.bb-real-link,.bosse-luxury-card[href]{text-decoration:none;color:inherit}
+.bb-business-card.bb-real-link:focus-visible,.bosse-luxury-card[href]:focus-visible{outline:2px solid #977b59;outline-offset:3px}
+.bb-business-text-logo{font-family:Georgia,serif;font-size:36px;font-weight:400;color:#173925}
+.bb-password-wrap{position:relative}
+.bb-password-wrap .bb-login-input{padding-right:82px!important;width:100%;box-sizing:border-box}
+.bb-password-toggle{position:absolute;right:12px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#1c5737;font:600 12px/1.2 Arial,sans-serif;cursor:pointer;padding:5px}
+.bb-login-error{color:#8b3430;background:#fff4f1;border:1px solid #e9c9c1;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;margin:10px 0}
+.bb-login-caps{display:block;color:#856537;font-size:12px;margin-top:5px}
+.bb-login-submit:disabled{opacity:.65;cursor:wait;transform:none!important}
+.bb-route-error{min-height:85vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px;text-align:center;background:#f8f6f0;color:#202220}
+.bb-route-error a{color:#185037;text-decoration:underline}
+.bb-theme-minimal .bb-admin-subnav a,.bb-finance-premium .bb-finance-subnav a{display:flex;align-items:center;gap:12px;min-height:42px;padding:10px 12px;border-radius:8px;color:#e5e0d6;font:500 13px/1.3 'Helvetica Neue',Arial,sans-serif;text-decoration:none;box-sizing:border-box;flex-shrink:0;cursor:pointer}
+.bb-theme-minimal .bb-admin-subnav a .bb-admin-subnav-icon,.bb-finance-premium .bb-finance-subnav a span{color:#bda17a;display:inline-flex;align-items:center;font-size:18px;flex-shrink:0}
+.bb-theme-minimal .bb-admin-subnav a:hover,.bb-finance-premium .bb-finance-subnav a:hover{background:#36322b;color:white}
+.bb-theme-minimal .bb-admin-subnav a.active,.bb-finance-premium .bb-finance-subnav a.active{background:#977b59;color:white}
+.bb-theme-minimal .bb-admin-subnav a.active span,.bb-finance-premium .bb-finance-subnav a.active span{color:white}
+.bb-platform-sidebar a:focus-visible,.bb-platform-sidebar button:focus-visible,.bb-route-crumb a:focus-visible{outline:2px solid #c0a27b;outline-offset:2px}
+.bb-route-crumb{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:0;padding:9px 28px 3px;color:#82735e;font:500 11px/1.5 'Helvetica Neue',Arial,sans-serif}
+.bb-route-crumb a{color:#806744;text-decoration:none}
+.bb-route-crumb a:hover{text-decoration:underline}
+.bb-route-crumb [aria-current=page]{color:#6c665e}
+.bb-sidebar-toggle{border:1px solid #4a4237;border-radius:6px;background:transparent;color:#c5a574;font-size:17px;line-height:1;cursor:pointer;padding:3px 9px;align-self:flex-start;margin-top:7px}
+.bb-quick-trigger{display:flex;align-items:center;gap:8px;width:100%;padding:8px 9px;color:#c5b597;background:transparent;border:1px solid #41392e;border-radius:6px;cursor:pointer;text-align:left;font-size:12px}
+.bb-quick-trigger>span:first-child{font-size:18px}
+.bb-quick-trigger kbd{font-size:10px;margin-left:auto;color:#a89c88}
+.bb-quick-dialog{width:min(500px,calc(100vw - 32px));max-height:75vh;padding:20px;border:1px solid #d8cbb8;border-radius:12px;background:#faf8f4;color:#242424;box-shadow:0 20px 80px #0004;font-family:'Helvetica Neue',Arial,sans-serif}
+.bb-quick-dialog::backdrop{background:#14141488}
+.bb-quick-header{display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600;margin-bottom:12px}
+.bb-quick-header button{border:0;background:transparent;font-size:20px;color:#625c53;cursor:pointer}
+.bb-quick-dialog input{width:100%;box-sizing:border-box;padding:11px;border:1px solid #d8cbb8;border-radius:7px;background:#fff;color:#242424}
+.bb-quick-results{max-height:45vh;overflow:auto;margin:12px 0}
+.bb-quick-results a{display:flex;justify-content:space-between;gap:10px;padding:10px;border-radius:6px;color:#242424;text-decoration:none;font-size:13px}
+.bb-quick-results a.is-selected,.bb-quick-results a:focus-visible{background:#eee5d8}
+.bb-quick-results a small,.bb-quick-help{color:#786a57;font-size:11px}
+@media(min-width:1151px){
+ .bb-platform-shell.bb-finance-premium.bb-shell-compact{grid-template-columns:74px minmax(0,1fr)!important}
+ .bb-shell-compact .bb-platform-sidebar{width:74px!important;box-sizing:border-box;padding:15px 8px!important}
+ .bb-shell-compact .bb-brand-caption,.bb-shell-compact .bb-bosse-wordmark-full,.bb-shell-compact .bb-business-switcher-copy,.bb-shell-compact .bb-business-chevron,.bb-shell-compact .bb-nav-item>span:not(.bb-nav-icon),.bb-shell-compact .bb-admin-subnav,.bb-shell-compact .bb-finance-subnav,.bb-shell-compact .bb-user-copy,.bb-shell-compact .bb-user-avatar,.bb-shell-compact .bb-all-businesses>span:last-child,.bb-shell-compact .bb-quick-trigger>span:nth-child(2),.bb-shell-compact .bb-quick-trigger kbd{display:none!important}
+ .bb-shell-compact .bb-platform-sidebar .bb-bosse-wordmark-short{display:inline!important;letter-spacing:0}
+ .bb-shell-compact .bb-brand-block{padding:0!important;align-items:center;text-align:center}
+ .bb-shell-compact .bb-sidebar-toggle{align-self:center}
+ .bb-shell-compact .bb-nav-item,.bb-shell-compact .bb-quick-trigger,.bb-shell-compact .bb-business-switcher,.bb-shell-compact .bb-all-businesses,.bb-shell-compact .bb-user-card{justify-content:center!important}
+}
+@media(min-width:781px) and (max-width:1150px){
+ .bb-theme-minimal .bb-admin-subnav a,.bb-finance-premium .bb-finance-subnav a{font-size:0!important;justify-content:center;padding:6px 2px}
+ .bb-sidebar-toggle,.bb-quick-trigger>span:nth-child(2),.bb-quick-trigger kbd{display:none!important}
+ .bb-quick-trigger{justify-content:center}
+}
+@media(max-width:780px){.bb-route-crumb{padding:9px 14px 3px}}
+
+/* Evitar dos breadcrumbs en el mismo encabezado financiero. */
+.bb-platform-content .be-unified-identity .be-breadcrumb{display:none}
+.bb-password-toggle{top:calc(50% - 10px)}
+@media print{.bb-route-crumb{display:none!important}}
+
+/* Panel compacto: una columna real, sin las columnas invisibles del panel ancho. */
+@media(min-width:1151px){
+  .bb-platform-shell.bb-finance-premium.bb-shell-compact{grid-template-columns:74px minmax(0,1fr)!important}
+  .bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-platform-sidebar{width:74px!important;max-width:74px!important;padding:16px 10px!important;box-sizing:border-box;align-items:stretch;gap:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+  .bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-brand-block{display:flex;flex-direction:column;align-items:center;gap:9px;padding:0 0 14px!important}
+  .bb-shell-compact .bb-sidebar-toggle{display:grid;place-items:center;width:30px;height:28px;margin:0;padding:0;box-sizing:border-box}
+  .bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-business-switcher{display:flex!important;grid-template-columns:none!important;gap:0!important;min-height:48px!important;height:48px;width:100%;padding:0!important;align-items:center;justify-content:center!important;box-sizing:border-box}
+  .bb-shell-compact .bb-business-logo-wrap{width:34px!important;height:34px!important;flex:0 0 34px;border-radius:6px}
+  .bb-shell-compact .bb-business-logo-wrap img{display:block;width:30px!important;max-width:100%;height:auto;object-fit:contain}
+  .bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-platform-nav{margin:18px 0 10px!important;gap:6px!important}
+  .bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-nav-item,.bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-quick-trigger,.bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-all-businesses{display:flex!important;justify-content:center!important;align-items:center!important;width:100%;min-height:42px;padding:0!important;gap:0!important;box-sizing:border-box}
+  .bb-shell-compact .bb-nav-icon,.bb-shell-compact .bb-quick-trigger>span:first-child,.bb-shell-compact .bb-all-businesses>span:first-child{display:inline-flex!important;align-items:center;justify-content:center;width:22px;flex:0 0 22px}
+  .bb-shell-compact .bb-quick-trigger{margin-top:2px}
+  .bb-platform-shell.bb-finance-premium.bb-shell-compact .bb-user-card{display:flex!important;justify-content:center!important;align-items:center;grid-template-columns:none!important;gap:0;padding:12px 0 0!important}
+  .bb-shell-compact .bb-logout-button{display:grid;place-items:center;width:38px;height:38px;padding:0}
+}
+@media(min-width:781px) and (max-width:1150px){
+  .bb-platform-shell.bb-finance-premium .bb-platform-sidebar{box-sizing:border-box;overflow-x:hidden;overflow-y:auto}
+  .bb-platform-shell.bb-finance-premium .bb-business-switcher{display:flex!important;grid-template-columns:none!important;min-height:48px!important;gap:0!important;padding:0!important;justify-content:center!important}
+  .bb-platform-shell.bb-finance-premium .bb-business-logo-wrap{width:34px;height:34px;flex:0 0 34px}
+  .bb-platform-shell.bb-finance-premium .bb-business-logo-wrap img{width:30px;max-width:100%;height:auto;object-fit:contain}
+  .bb-platform-shell.bb-finance-premium .bb-nav-item>span:not(.bb-nav-icon){display:none!important}
+  .bb-platform-shell.bb-finance-premium .bb-nav-item,.bb-platform-shell.bb-finance-premium .bb-quick-trigger,.bb-platform-shell.bb-finance-premium .bb-all-businesses{padding:0!important;gap:0!important;min-height:42px;justify-content:center!important}
+  .bb-platform-shell.bb-finance-premium .bb-user-card{display:flex!important;grid-template-columns:none!important;justify-content:center!important;padding:12px 0 0!important}
+  .bb-platform-shell.bb-finance-premium .bb-admin-subnav,.bb-platform-shell.bb-finance-premium .bb-finance-subnav{margin-left:0;padding-left:0;border:0}
+}
+.bb-session-retry img{width:160px;max-width:75vw;border-radius:8px;margin-bottom:12px}
+.bb-session-retry p{max-width:400px;line-height:1.5}
+.bb-session-retry button{background:#133b28;color:#fff;border:1px solid #133b28;border-radius:8px;padding:11px 18px;margin-top:8px;cursor:pointer}
+.bb-session-retry button:last-child{background:transparent;color:#133b28}

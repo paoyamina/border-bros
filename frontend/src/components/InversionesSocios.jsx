@@ -1,16 +1,24 @@
+import {notify,useSaveGuard,markFormSaved} from '../utils/borderUX';
+import {QueryState} from './BorderUX';
+import {financialDate} from '../utils/financialDate';
 import { apiFetch } from '../config/api';
 import React, { useEffect, useState } from "react";
 import estilos from "../styles/estilos";
 import API_BASE_URL from "../config/api";
 
-function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
+function InversionesSocios({ usuarioActivo, usuarioId, rol, onVolver }) {
   const [socios, setSocios] = useState([]);
   const [inversiones, setInversiones] = useState([]);
-  const [guardando, setGuardando] = useState(false);
+  const {busy:guardando,begin,end}=useSaveGuard();
+  const [cargando,setCargando]=useState(true);
+  const [errorConsulta,setErrorConsulta]=useState("");
+  const [errorSocios,setErrorSocios]=useState("");
+  const [editando,setEditando]=useState(null);
+  const [historial,setHistorial]=useState(null);
 
   const [formulario, setFormulario] = useState({
     socio_id: "",
-    fecha: new Date().toISOString().split("T")[0],
+    fecha: financialDate(),
     tipo_movimiento: "Adelanto",
     metodo_pago: "Banco",
     cuenta_origen: "",
@@ -29,29 +37,30 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
   };
 
   const cargarSocios = async () => {
+    setErrorSocios("");
     try {
       const respuesta = await apiFetch(`${API_BASE_URL}/api/socios`);
       const resultado = await respuesta.json();
 
-      if (resultado.success) {
-        setSocios(resultado.socios);
-      }
+      if (!respuesta.ok || !resultado.success) throw new Error(resultado.error||"No se pudieron cargar los socios.");
+      setSocios(resultado.socios||[]);
     } catch (error) {
-      alert("Error cargando socios: " + error.message);
+      setErrorSocios(error.message);
+      setSocios([]);
     }
   };
 
   const cargarInversiones = async () => {
+    setCargando(true);setErrorConsulta("");
     try {
       const respuesta = await apiFetch(`${API_BASE_URL}/api/inversiones-socios`);
       const resultado = await respuesta.json();
 
-      if (resultado.success) {
-        setInversiones(resultado.inversiones);
-      }
+      if (!respuesta.ok || !resultado.success) throw new Error(resultado.error||"No se pudo cargar el historial.");
+      setInversiones(resultado.inversiones||[]);
     } catch (error) {
-      alert("Error cargando adelantos/devoluciones: " + error.message);
-    }
+      setErrorConsulta(error.message);setInversiones([]);
+    } finally {setCargando(false);}
   };
 
   useEffect(() => {
@@ -59,19 +68,26 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
     cargarInversiones();
   }, []);
 
+  const cambiarMovimiento=async(inv,cancelar)=>{
+    const motivo=window.prompt(cancelar?'Motivo de cancelación:':'Motivo de edición:');if(!motivo?.trim())return false;
+    const r=await apiFetch(`${API_BASE_URL}/api/inversiones-socios/${inv.id}${cancelar?'/cancelar':''}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...formulario,motivo})});
+    const d=await r.json();if(!r.ok||!d.success)throw new Error(d.error||'No se pudo modificar.');await cargarInversiones();notify(cancelar?'Movimiento cancelado correctamente.':'Movimiento actualizado correctamente.','success');return true;
+  };
+  const verHistorial=async(inv)=>{try{const r=await apiFetch(`${API_BASE_URL}/api/inversiones-socios/${inv.id}/historial`);const d=await r.json();if(!r.ok||!d.success)throw new Error(d.error);setHistorial({inv,eventos:d.historial||[]});}catch(e){notify(e.message,'error');}};
+  const iniciarEdicion=inv=>{setEditando(inv);setFormulario({socio_id:String(inv.socio_id),fecha:String(inv.fecha).slice(0,10),tipo_movimiento:inv.tipo_movimiento,metodo_pago:inv.metodo_pago||'Banco',cuenta_origen:inv.cuenta_origen||'',monto:String(inv.monto),comentario:inv.comentario||''});setComprobante(null);window.scrollTo(0,0);};
   const guardarInversion = async () => {
     if (!formulario.socio_id) {
-      alert("⚠️ Selecciona un socio.");
+      notify("Selecciona un socio.","warning");
       return;
     }
 
     if (!formulario.fecha) {
-      alert("⚠️ La fecha es obligatoria.");
+      notify("La fecha es obligatoria.","warning");
       return;
     }
 
     if (!formulario.monto || Number(formulario.monto) <= 0) {
-      alert("⚠️ El monto debe ser mayor a cero.");
+      notify("El monto debe ser mayor a cero.","warning");
       return;
     }
 
@@ -81,11 +97,11 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
       )}?`
     );
 
-    if (!confirmar) return;
+    if (!confirmar || !begin()) return;
 
     try {
-      setGuardando(true);
 
+      if(editando){if(await cambiarMovimiento(editando,false)){setEditando(null);setFormulario(f=>({...f,monto:'',comentario:'',cuenta_origen:''}));markFormSaved();}return;}
       const formData = new FormData();
 
       formData.append("socio_id", formulario.socio_id);
@@ -114,11 +130,11 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
         );
       }
 
-      alert("✅ Movimiento guardado correctamente.");
+      notify("Movimiento guardado correctamente.","success");markFormSaved();
 
       setFormulario({
         socio_id: "",
-        fecha: new Date().toISOString().split("T")[0],
+        fecha: financialDate(),
         tipo_movimiento: "Adelanto",
         metodo_pago: "Banco",
         cuenta_origen: "",
@@ -133,9 +149,9 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
 
       cargarInversiones();
     } catch (error) {
-      alert("🚨 Error: " + error.message);
+      notify("No se pudo guardar el movimiento: " + error.message,"error");
     } finally {
-      setGuardando(false);
+      end();
     }
   };
 
@@ -148,7 +164,8 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
 
         <p>Operador: {usuarioActivo}</p>
 
-        <div
+        {errorSocios&&<QueryState error={errorSocios} label="el catálogo de socios" onRetry={cargarSocios}/>}
+        <fieldset className="bbux-fields" disabled={guardando || !!errorSocios}><div
           style={{
             border: "1px solid #ddd",
             padding: "20px",
@@ -157,7 +174,7 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
             background: "#fafafa",
           }}
         >
-          <h3>Nuevo movimiento</h3>
+          <h3>{editando?`Editar movimiento #${editando.id}`:"Nuevo movimiento"}</h3>
 
           <p
             style={{
@@ -180,6 +197,7 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
           >
             <select
               value={formulario.socio_id}
+              disabled={Boolean(editando)}
               onChange={(e) =>
                 setFormulario({
                   ...formulario,
@@ -263,7 +281,7 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
             />
 
             <input
-              id="comprobante-inversion"
+              id="comprobante-inversion" disabled={Boolean(editando)}
               type="file"
               accept="image/*,.pdf,.xlsx,.xls"
               onChange={(e) => setComprobante(e.target.files[0])}
@@ -302,13 +320,16 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
               cursor: guardando ? "not-allowed" : "pointer",
             }}
           >
-            {guardando ? "Guardando..." : "Guardar movimiento"}
+            {guardando ? "Guardando..." : editando ? "Guardar cambios" : "Guardar movimiento"}
           </button>
         </div>
 
+        </fieldset>{editando&&<button disabled={guardando} type="button" onClick={()=>{setEditando(null);setFormulario(f=>({...f,monto:'',comentario:'',cuenta_origen:''}));}}>Cancelar edición</button>}
         <h3>Historial de adelantos y devoluciones</h3>
+        {historial&&<div style={{padding:12,border:'1px solid #ddd'}}><button type="button" onClick={()=>setHistorial(null)}>Cerrar historial</button><h4>Movimiento #{historial.inv.id}</h4>{historial.eventos.length?historial.eventos.map(ev=><details key={ev.id}><summary>{ev.accion} · {ev.usuario} · {new Date(ev.fecha).toLocaleString('es-MX')} · {ev.motivo}</summary><pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify({antes:ev.antes,despues:ev.despues},null,2)}</pre></details>):<p>No hay ediciones o cancelaciones registradas.</p>}</div>}
 
-        <div style={{ overflowX: "auto" }}>
+        <QueryState loading={cargando} error={errorConsulta} empty={!inversiones.length} label="adelantos y devoluciones" onRetry={cargarInversiones}/>
+        {!cargando&&!errorConsulta&&inversiones.length>0&&<div style={{ overflowX: "auto" }}>
           <table
             border="1"
             cellPadding="8"
@@ -329,14 +350,14 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
                 <th>Monto</th>
                 <th>Comentario</th>
                 <th>Comprobante</th>
-                <th>Capturó</th>
+                <th>Capturó</th><th>Estado</th><th>Acciones</th>
               </tr>
             </thead>
 
             <tbody>
               {inversiones.length === 0 ? (
                 <tr>
-                  <td colSpan="10" style={{ textAlign: "center" }}>
+                  <td colSpan="12" style={{ textAlign: "center" }}>
                     No hay adelantos ni devoluciones registradas.
                   </td>
                 </tr>
@@ -387,13 +408,13 @@ function InversionesSocios({ usuarioActivo, usuarioId, onVolver }) {
                         "-"
                       )}
                     </td>
-                    <td>{inv.usuario_crea || "-"}</td>
+                    <td>{inv.usuario_crea || "-"}</td><td>{inv.bosse_cancelado?'Cancelado':'Vigente'}</td><td><button type="button" onClick={()=>verHistorial(inv)}>Historial</button>{!inv.bosse_cancelado&&['gobernador','contador'].includes(String(rol||'').toLowerCase())&&<><button type="button" disabled={guardando} onClick={()=>iniciarEdicion(inv)}>Editar</button><button type="button" disabled={guardando} onClick={async()=>{if(!begin())return;try{await cambiarMovimiento(inv,true);}catch(e){notify(e.message,'error');}finally{end();}}}>Cancelar</button></>}</td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
-        </div>
+        </div>}
       </div>
     </div>
   );

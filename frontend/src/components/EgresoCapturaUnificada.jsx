@@ -3,7 +3,7 @@ import './EgresoCapturaUnificada.css';
 
 /** Solo presentación: conserva las funciones de registro, permisos y API de cada formulario. */
 export default function EgresoCapturaUnificada({
-  tipo, usuario, onVolver, basicos, detalle, ayuda, monto, comprobante, accion, validacion = [], ayudaActiva = false
+  tipo, usuario, onVolver, medioPagoControl, guardando=false, basicos, detalle, ayuda, monto, comprobante, accion, validacion = [], ayudaActiva = false
 }) {
   const [mostrarAyuda, setMostrarAyuda] = React.useState(false);
   React.useEffect(() => {
@@ -18,17 +18,17 @@ export default function EgresoCapturaUnificada({
         <header className="eg2-encabezado">
           <button type="button" className="eg2-volver" onClick={onVolver}>← Volver a Gestión de egresos</button>
           <img src="/Logo_BOSSE.png" alt="BOSSE" className="eg2-logo" />
-          <h1>EGRESOS ({tipo})</h1>
+          <h1>{medioPagoControl ? "REGISTRAR EGRESO" : `EGRESOS (${tipo})`}</h1>
           <p>OPERADOR: {usuario}</p>
         </header>
-        <div className="eg2-distribucion">
-          <main className="eg2-principal">
+        <div className="eg2-distribucion" aria-busy={guardando}>
+          <main className="eg2-principal"><fieldset className="bbux-fields" disabled={guardando}>
             <section className="eg2-seccion" aria-labelledby="eg2-basicos">
               <div className="eg2-seccion-titulo">
                 <h2 id="eg2-basicos">Captura rápida</h2>
                 <span>Registra un egreso en pocos pasos</span>
               </div>
-              <div className="eg2-seccion-cuerpo">{basicos}</div>
+              <div className="eg2-seccion-cuerpo">{medioPagoControl}{basicos}</div>
             </section>
             <section className="eg2-seccion" aria-labelledby="eg2-detalle">
               <div className="eg2-seccion-titulo">
@@ -37,8 +37,8 @@ export default function EgresoCapturaUnificada({
               </div>
               <div className="eg2-seccion-cuerpo">{detalle}</div>
             </section>
-          </main>
-          <aside className="eg2-lateral" aria-label="Monto, comprobante y ayuda">
+          </fieldset></main>
+          <aside className="eg2-lateral" aria-label="Monto, comprobante y ayuda"><fieldset className="bbux-fields" disabled={guardando}>
             <section className="eg2-seccion eg2-ayuda">
               <button type="button" className="eg2-ux-ayuda-toggle"
                 aria-expanded={mostrarAyuda} onClick={() => setMostrarAyuda(v => !v)}>
@@ -51,7 +51,7 @@ export default function EgresoCapturaUnificada({
             <section className="eg2-seccion eg2-comprobante" aria-label="Comprobante del egreso">
               <div className="eg2-seccion-cuerpo">{comprobante}</div>
             </section>
-          </aside>
+          </fieldset></aside>
           <div className="eg2-acciones">
             {pasos.length > 0 && <div className="eg2-ux-validacion" aria-live="polite">
               <div className="eg2-ux-estado-linea">

@@ -1,3 +1,7 @@
+import {notify,useSaveGuard,markFormSaved} from '../utils/borderUX';
+import EgresoFechaAplicacion from '../components/EgresoFechaAplicacion';
+import SugerenciasCapturaEgreso from '../components/SugerenciasCapturaEgreso';
+import {confirmDuplicateExpense} from '../utils/duplicateExpense';
 import {financialWeek} from '../utils/financialWeek';
 import { apiFetch } from '../config/api';
 import React, { useEffect, useState } from "react";
@@ -13,10 +17,11 @@ function EgresosBancos({
   usuarioId,
   negocioId,
   rol,
-  onVolver
+  onVolver, medioPagoControl
 }) {
 
   const [fechaEgreso, setFechaEgreso] = useState("");
+  const {busy:guardando,begin,end}=useSaveGuard();
 
   const [montoEgreso, setMontoEgreso] = useState("");
   const [categoriaEgreso, setCategoriaEgreso] = useState("");
@@ -127,9 +132,9 @@ const agregarCategoria = async () => {
 
     setCategoriaEgreso(categoriaGuardada.nombre);
 
-    alert("✅ Categoría agregada correctamente.");
+    notify("✅ Categoría agregada correctamente.", 'success');
   } catch (error) {
-    alert("🚨 Error al agregar categoría: " + error.message);
+    notify("🚨 Error al agregar categoría: " + error.message, 'error');
   }
 };
 
@@ -147,13 +152,14 @@ const limpiarFormulario = () => {
   setFotosEgreso([]);
 };
   const registrarEgreso = async () => {
+  if (guardando) return;
 
   if (!semanaAplicacion) {
-    alert('Selecciona la fecha a la que corresponde el gasto antes de guardar.');
+    notify('Selecciona la fecha a la que corresponde el gasto antes de guardar.', 'warning');
     return;
   }
   if (!solicitudProveedorId && !proveedoresExistentes.some(p => String(p.nombre).trim().toLowerCase() === beneficiarioEgreso.trim().toLowerCase())) {
-    alert('Selecciona un proveedor del catálogo o registra primero su solicitud.');
+    notify('Selecciona un proveedor del catálogo o registra primero su solicitud.', 'warning');
     return;
   }
   const errorValidacion = validarEgreso({
@@ -164,7 +170,7 @@ const limpiarFormulario = () => {
   });
 
   if (errorValidacion) {
-    alert(`⚠️ ${errorValidacion}`);
+    notify(`⚠️ ${errorValidacion}`, 'warning');
     return;
   }
 
@@ -185,7 +191,7 @@ Fecha de aplicación: ${fechaEgreso} · Semana ${semanaAplicacion.inicio} al ${s
 Monto: $${parseFloat(montoEgreso).toLocaleString()}
 `);
 
-    if (!confirmar) return;
+    if (!confirmar || !begin()) return;
     try {
 
   let proveedorId=null;
@@ -231,6 +237,8 @@ if (!resultadoCategoria.success) {
 }
 
 const categoriaId = resultadoCategoria.categoria.id;
+  const duplicadosConfirmados=await confirmDuplicateExpense({negocio_id:negocioId,fecha:fechaEgreso,categoria_id:categoriaId,proveedor_id:proveedorId,solicitud_proveedor_id:solicitudProveedorId,monto_mxn:parseFloat(montoEgreso)||0});
+  if(duplicadosConfirmados===null)return;
 
   const formData = new FormData();
 
@@ -290,6 +298,7 @@ const respuestaBD = await apiFetch(`${API_BASE_URL}/api/egresos`, {
     monto_mxn: montoNumerico,
     negocio_id: negocioId,
     categoria_id: categoriaId,
+    duplicados_confirmados: duplicadosConfirmados,
     proveedor_id: proveedorId,
     solicitud_proveedor_id: solicitudProveedorId,
     concepto: conceptoEgreso,
@@ -309,8 +318,9 @@ if (!resultadoBD.success) {
   );
 }
 
-alert("✅ Egreso banco registrado correctamente.");
+notify("✅ Egreso banco registrado correctamente.", 'success');
 limpiarFormulario();
+markFormSaved();
 
 window.dispatchEvent(new Event("egresoActualizado"));
 
@@ -318,8 +328,8 @@ window.dispatchEvent(new Event("egresoActualizado"));
 
   console.error("Error egreso bancos:", error);
 
-  alert("🚨 Error al registrar egreso bancario: " + error.message);
-}
+  notify("🚨 Error al registrar egreso bancario: " + error.message, 'error');
+} finally { end(); }
   };
 
   const formularioIncompleto =
@@ -330,16 +340,11 @@ window.dispatchEvent(new Event("egresoActualizado"));
     Number(montoEgreso) <= 0;
 
   return (
-    <EgresoCapturaUnificada
-      tipo="Bancos" usuario={usuarioActivo} onVolver={onVolver}
+    <EgresoCapturaUnificada guardando={guardando}
+      tipo="Bancos" usuario={usuarioActivo} onVolver={onVolver} medioPagoControl={medioPagoControl}
       basicos={(<>
       <div className="eg2-grid-basicos">
-        <div className="eg2-campo">
-          <label htmlFor="eg2-fecha">FECHA DEL GASTO *</label>
-          <input id="eg2-fecha" type="date" value={fechaEgreso}
-            onChange={e=>setFechaEgreso(e.target.value)}
-            style={{...estilos.input,width:'100%'}} />
-        </div>
+        <EgresoFechaAplicacion value={fechaEgreso} onChange={setFechaEgreso}/>
         <div className="eg2-campo">
               <label htmlFor="eg2-origen">BANCO DE ORIGEN</label>
               <select id="eg2-origen" value={bancoOrigen} onChange={e => setBancoOrigen(e.target.value)}
@@ -362,7 +367,7 @@ window.dispatchEvent(new Event("egresoActualizado"));
         </div>
       </div>
       <p className="eg2-semana">{semanaAplicacion ?
-        `Semana financiera: ${semanaAplicacion.inicio} al ${semanaAplicacion.fin} (viernes a jueves)` :
+        `Semana financiera: ${semanaAplicacion.inicio} al ${semanaAplicacion.fin} (jueves a miércoles)` :
         'Selecciona la fecha de aplicación del gasto.'}</p>
 
       {categoriasExistentes.length>0 && <div className="eg2-atajos">
@@ -384,15 +389,15 @@ window.dispatchEvent(new Event("egresoActualizado"));
                 setConceptosAprobados([]);
                 if (beneficiarioEgreso && nombre !== beneficiarioEgreso &&
                   proveedoresExistentes.some(p => p.nombre === beneficiarioEgreso)) {
-                  setCategoriaEgreso(''); setConceptoEgreso('');
+                  // La categoría y el concepto se conservan al cambiar de proveedor.
                 }
               }}
               onSolicitar={setSolicitudProveedorId}
               onMemoria={combinaciones => setConceptosAprobados(combinaciones.map(x => x.concepto))}
-              onSugerir={(item, automatico) => {
-                setCategoriaEgreso(anterior => automatico && anterior ? anterior : item.categoria);
-                setConceptoEgreso(anterior => automatico && anterior ? anterior : item.concepto);
-                if (!automatico) setSelectorVersion(v => v + 1);
+              onSugerir={item => {
+                if(item.categoria)setCategoriaEgreso(item.categoria);
+                if(item.concepto)setConceptoEgreso(item.concepto);
+                
               }}/>
 
       </div></div>
@@ -420,10 +425,12 @@ window.dispatchEvent(new Event("egresoActualizado"));
       </p></div>
       <div className="eg2-ayuda-item"><span aria-hidden="true">✦</span><p>
         {conceptosAprobados.length>0
-          ? `${conceptosAprobados.length} concepto(s) aprobado(s) disponibles para este proveedor. Escribir otro está permitido.`
-          : 'El concepto es libre. Las sugerencias se mostrarán si existen combinaciones aprobadas.'}
+          ? `${conceptosAprobados.length} concepto(s) sugerido(s) de historial o memoria para este proveedor. Escribir otro está permitido.`
+          : 'El concepto es libre. Las sugerencias se mostrarán si existen registros históricos o combinaciones aprobadas.'}
       </p></div>
-    </>)}
+    <SugerenciasCapturaEgreso proveedores={proveedoresExistentes} categorias={categoriasExistentes} proveedor={beneficiarioEgreso} categoria={categoriaEgreso} concepto={conceptoEgreso}
+      onProveedor={nombre=>{setBeneficiarioEgreso(nombre);setSolicitudProveedorId(null);setConceptosAprobados([]);}} onCategoria={setCategoriaEgreso} onConcepto={setConceptoEgreso}/>
+      </>)}
       monto={(<>
       <label htmlFor="eg2-monto">MONTO TOTAL PAGADO *</label>
       <div className="eg2-monto-fila"><span>$</span>
@@ -458,9 +465,9 @@ window.dispatchEvent(new Event("egresoActualizado"));
    {nombre:'Monto',listo:Number(montoEgreso) > 0},
    {nombre:'Origen',listo:Boolean(bancoOrigen)}
  ]}
- ayudaActiva={Boolean(solicitudProveedorId || (Array.isArray(conceptosAprobados) && conceptosAprobados.length > 0))}
+ ayudaActiva={Boolean(solicitudProveedorId || categoriaEgreso || beneficiarioEgreso || conceptoEgreso)}
  accion={(<button type="button" className="eg2-guardar" onClick={registrarEgreso}
-        disabled={formularioIncompleto}>Guardar egreso bancario</button>)}
+        disabled={guardando || formularioIncompleto || !semanaAplicacion}>{guardando ? "Guardando…" : "Guardar egreso bancario"}</button>)}
     />
   );
 }

@@ -1,5 +1,7 @@
+import {notify,useListMemory,useListScroll,orderRows} from '../utils/borderUX';
+import {QueryState,ListOrder} from './BorderUX';
 import { apiFetch } from '../config/api';
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import API_BASE_URL from "../config/api";
 import FiltrosEgresos from "./egresos/FiltrosEgresos";
 import TablaEgresos from "./egresos/TablaEgresos";
@@ -56,8 +58,13 @@ function GestionEgresos({
       .map((usuario) => [usuario.nombre.trim(), usuario])
   ).values()
 );
-  const [filtros, setFiltros] = useState(filtrosIniciales);
-  const [cargando, setCargando] = useState(false);
+  const memory=useListMemory(`${usuarioId}:${negocioId}:${rol}:egresos`,filtrosIniciales);
+const {draft:filtros,setDraft:setFiltros,applied:filtrosAplicados,setApplied:setFiltrosAplicados,sort,setSort}=memory;
+const [consultado,setConsultado]=useState(false);
+const requestSequence=useRef(0);
+useEffect(()=>()=>{requestSequence.current++;},[]);
+const ordenados=orderRows(egresos,sort,'monto_mxn');
+  const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
   const [detalleAbierto, setDetalleAbierto] = useState(false);
 const [egresoSeleccionado, setEgresoSeleccionado] = useState(null);
@@ -93,7 +100,7 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
   // Cargar categorías
   try {
     const respuestaCategorias = await apiFetch(
-      `${API_BASE_URL}/api/categorias?negocio_id=${negocioId}`
+      `${API_BASE_URL}/api/categorias?negocio_id=${negocioId}&incluir_historicas=true`
     );
 
     if (!respuestaCategorias.ok) {
@@ -171,7 +178,8 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
   }
 };
 
-  const cargarEgresos = async (filtrosAplicados = filtros) => {
+  const cargarEgresos = async (filtrosConsulta = filtrosAplicados) => {
+    const request=++requestSequence.current;
     if (!negocioId) {
       setError("No se encontró el negocio activo.");
       return;
@@ -183,16 +191,19 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
     try {
       const movimientos = await obtenerEgresos(
         negocioId,
-        filtrosAplicados
+        filtrosConsulta
       );
 
+      if(request!==requestSequence.current)return;
       setEgresos(movimientos);
+      setConsultado(true);
     } catch (errorCarga) {
+      if(request!==requestSequence.current)return;
       console.error("Error cargando egresos:", errorCarga);
       setError(errorCarga.message);
       setEgresos([]);
     } finally {
-      setCargando(false);
+      if(request===requestSequence.current)setCargando(false);
     }
   };
 
@@ -200,7 +211,7 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
     if (!negocioId) return;
 
     cargarCatalogos();
-    cargarEgresos(filtrosIniciales);
+    cargarEgresos(filtrosAplicados);
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [negocioId]);
@@ -220,7 +231,7 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [negocioId]);
+}, [negocioId, filtrosAplicados]);
 
   const cambiarFiltro = (evento) => {
     const { name, value } = evento.target;
@@ -232,14 +243,17 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
   };
 
   const buscar = () => {
+    setFiltrosAplicados({...filtros});
     cargarEgresos(filtros);
   };
 
   const limpiarFiltros = () => {
     setFiltros(filtrosIniciales);
+    setFiltrosAplicados({...filtrosIniciales});
     cargarEgresos(filtrosIniciales);
   };
 
+  useListScroll(memory,consultado && !cargando && !error);
   return (
     <div
       style={{
@@ -332,99 +346,13 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
                 fontSize: "14px",
               }}
             >
-              Selecciona el tipo de egreso que deseas capturar.
+              Selecciona el medio de pago dentro del formulario de captura.
             </p>
           </div>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns:
-                "repeat(auto-fit, minmax(220px, 1fr))",
-              gap: "14px",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() =>
-                onSeleccionarTipo("egresos_caja")
-              }
-              style={estiloBotonTipo}
-            >
-              <div
-                style={{
-                  fontSize: "17px",
-                  marginBottom: "6px",
-                }}
-              >
-                Efectivo
-              </div>
-
-              <div
-                style={{
-                  fontSize: "13px",
-                  color: "#777",
-                  fontWeight: "400",
-                }}
-              >
-                Egresos pagados directamente desde caja.
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSeleccionarTipo("egresos_bancos")
-              }
-              style={estiloBotonTipo}
-            >
-              <div
-                style={{
-                  fontSize: "17px",
-                  marginBottom: "6px",
-                }}
-              >
-                Bancos
-              </div>
-
-              <div
-                style={{
-                  fontSize: "13px",
-                  color: "#777",
-                  fontWeight: "400",
-                }}
-              >
-                Movimientos realizados desde cuentas bancarias.
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSeleccionarTipo("egresos_banca")
-              }
-              style={estiloBotonTipo}
-            >
-              <div
-                style={{
-                  fontSize: "17px",
-                  marginBottom: "6px",
-                }}
-              >
-                Plataforma
-              </div>
-
-              <div
-                style={{
-                  fontSize: "13px",
-                  color: "#777",
-                  fontWeight: "400",
-                }}
-              >
-                Operaciones registradas mediante plataforma.
-              </div>
-            </button>
-          </div>
+          <button type="button" onClick={() => onSeleccionarTipo("egresos_nuevo")} style={estiloBotonTipo}>
+            Registrar egreso →
+          </button>
         </div>
 
         <div
@@ -487,24 +415,23 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
       color: "#444",
     }}
   >
-    {egresos.length} movimiento
-    {egresos.length === 1 ? "" : "s"}
+    {cargando ? "Consultando…" : error ? "Sin datos disponibles" : `${egresos.length} movimiento${egresos.length===1?"":"s"}`}
   </div>
 
   <button
     type="button"
     onClick={() =>
       exportarExcelEgresos({
-        egresos,
-        filtros,
+        egresos:ordenados,
+        filtros:filtrosAplicados,
         usuarioActivo,
       })
     }
-    disabled={cargando || egresos.length === 0}
+    disabled={cargando || !!error || egresos.length === 0}
     style={{
       padding: "9px 14px",
       background:
-        cargando || egresos.length === 0
+        cargando || !!error || egresos.length === 0
           ? "#d5d5d5"
           : "#111",
       color: "#fff",
@@ -513,7 +440,7 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
       fontSize: "13px",
       fontWeight: "600",
       cursor:
-        cargando || egresos.length === 0
+        cargando || !!error || egresos.length === 0
           ? "not-allowed"
           : "pointer",
     }}
@@ -534,24 +461,10 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
                 onLimpiar={limpiarFiltros}
                 />
 
-          {error && (
-            <div
-              style={{
-                marginBottom: "16px",
-                padding: "12px",
-                background: "#fdeaea",
-                border: "1px solid #f2bcbc",
-                borderRadius: "8px",
-                color: "#9d1c1c",
-                fontSize: "14px",
-              }}
-            >
-              {error}
-            </div>
-          )}
-
+          <QueryState loading={cargando} error={error} empty={consultado && !egresos.length} label="egresos" onRetry={()=>cargarEgresos(filtrosAplicados)} onClear={limpiarFiltros}/>
+          {!cargando && !error && egresos.length>0 && <><ListOrder value={sort} onChange={setSort}/>
          <TablaEgresos
-            egresos={egresos}
+            egresos={ordenados}
             cargando={cargando}
             onVer={(egreso) => {
                 setEgresoSeleccionado(egreso);
@@ -579,9 +492,9 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
                     usuarioId || null
                     );
 
-                await cargarEgresos(filtros);
+                await cargarEgresos(filtrosAplicados);
 
-                window.alert("El egreso fue cancelado correctamente.");
+                notify("El egreso fue cancelado correctamente.", 'success');
                 } catch (errorCancelacion) {
                 console.error(
                     "Error cancelando egreso:",
@@ -613,9 +526,9 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
                         usuarioId || null
                         );
 
-                        await cargarEgresos(filtros);
+                        await cargarEgresos(filtrosAplicados);
 
-                        window.alert("El egreso fue reactivado correctamente.");
+                        notify("El egreso fue reactivado correctamente.", 'success');
                     } catch (errorReactivacion) {
                         console.error(
                         "Error reactivando egreso:",
@@ -631,7 +544,7 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
                     }
                     }}
 
-            />
+            /></>}
         </div>
       </div>
 
@@ -662,11 +575,12 @@ const [edicionAbierta, setEdicionAbierta] = useState(false);
       egresoSeleccionado.id,
       datosActualizados
     );
+    notify("Egreso actualizado correctamente.","success");
 
     setEdicionAbierta(false);
     setEgresoSeleccionado(null);
 
-    await cargarEgresos(filtros);
+    await cargarEgresos(filtrosAplicados);
   }}
 />
     </div>

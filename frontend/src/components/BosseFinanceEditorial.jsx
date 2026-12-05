@@ -1,3 +1,7 @@
+import {QueryState} from './BorderUX';
+import BosseSociosSemanas from './BosseSociosSemanas';
+import BosseSelectorPeriodo from './BosseSelectorPeriodo';
+import { financialMonthKey, financialMonthWeeks, financialWeek } from '../utils/financialWeek';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -24,6 +28,22 @@ import { buildSummaryInsights } from './BosseFinanceInsightsLogic';
 // Las cifras contables se reciben de /api/analisis-financiero; esta capa no las recalcula.
 const SUMMARY_PREVIEW_LIMIT = 4;
 const num = value => Number.isFinite(Number(value)) ? Number(value) : 0;
+const importeValido = value => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+// Compatibilidad con respuestas previas de la API: no inventar importes faltantes.
+const totalRepartir = socio => importeValido(socio.pendiente_por_pagar)
+  ? Number(socio.pendiente_por_pagar)
+  : [socio.participacion_gm, socio.adelantos, socio.devoluciones].every(importeValido)
+    ? Number((Number(socio.participacion_gm) - Number(socio.adelantos) + Number(socio.devoluciones)).toFixed(2))
+    : null;
+const diferenciaDelPeriodo = analisis => {
+  const diferencia = analisis?.resumen?.diferencia_caja;
+  if (importeValido(diferencia)) return 0 - Number(diferencia);
+  const cortes = analisis?.ingresos_detalle;
+  if (!Array.isArray(cortes)) return null;
+  if (cortes.length === 0) return importeValido(analisis?.resumen?.total_ingresos) && Number(analisis.resumen.total_ingresos) === 0 ? 0 : null;
+  if (!cortes.every(corte => importeValido(corte.diferencia))) return null;
+  return 0 - Number(cortes.reduce((sum, corte) => sum + Number(corte.diferencia), 0).toFixed(2));
+};
 const date = value => String(value || '').slice(0, 10);
 const money = value => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(num(value));
 const compact = value => new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 }).format(num(value));
@@ -37,14 +57,14 @@ const shortTableDate = value => {
 const safeExcelValue = value => typeof value === 'string' && /^[\s]*[=+\-@]/.test(value) ? `'${value}` : value;
 const html = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeHttps = value => typeof value === 'string' && /^https:\/\/[^\s]+$/i.test(value) ? value : null;
-const fridayOf = iso => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 2) % 7)); return d.toISOString().slice(0, 10); };
+const thursdayOf = iso => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 3) % 7)); return d.toISOString().slice(0, 10); };
 
 export function groupFinanceDays(rows = [], granularity = 'semana') {
   const grouped = new Map();
   (rows || []).forEach(row => {
     const f = date(row.fecha_financiera);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return;
-    const key = granularity === 'anio' ? f.slice(0, 4) : granularity === 'mes' ? f.slice(0, 7) : granularity === 'dia' ? f : fridayOf(f);
+    const key = granularity === 'anio' ? financialMonthKey(f).slice(0, 4) : granularity === 'mes' ? financialMonthKey(f) : granularity === 'dia' ? f : thursdayOf(f);
     if (!grouped.has(key)) grouped.set(key, { key, ingresos: 0, egresos: 0, gm: 0 });
     const point = grouped.get(key);
     point.ingresos += num(row.ingresos);
@@ -55,6 +75,43 @@ export function groupFinanceDays(rows = [], granularity = 'semana') {
     ...p, label: granularity === 'anio' ? p.key : granularity === 'mes' ? `${p.key.slice(5)}/${p.key.slice(2, 4)}` : `${p.key.slice(8)}/${p.key.slice(5, 7)}`,
     gpm: p.ingresos ? p.gm / p.ingresos * 100 : null
   }));
+}
+
+// Desglose por semanas del rango solicitado, usando los importes diarios oficiales.
+export function buildWeeklyBreakdown(analysis, from, to, grouping = "semana") {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to || !Array.isArray(analysis?.evolucion_diaria)) return null;
+  const first = financialWeek(from);
+  if (!first || !financialWeek(to)) return null;
+  const rows = new Map();
+  const keys = ['ingresos', 'egresos', 'nomina', 'resultado_cambiario', 'gm'];
+  const daily = grouping === "dia";
+  let cursor = daily ? from : first.inicio;
+  while (cursor <= to) {
+    const w = financialWeek(cursor);
+    const month = financialMonthKey(cursor);
+    const index = financialMonthWeeks(month).findIndex(x => x.inicio === w.inicio) + 1;
+    rows.set(cursor, { key:cursor, month, index, desde:daily ? cursor : w.inicio < from ? from : w.inicio, hasta:daily ? cursor : w.fin > to ? to : w.fin,
+      ingresos:0, egresos:0, nomina:0, resultado_cambiario:0, gm:0, diferencia:0, differenceKnown:true, days:0 });
+    const next = new Date(`${cursor}T12:00:00Z`); next.setUTCDate(next.getUTCDate()+(daily?1:7)); cursor=next.toISOString().slice(0,10);
+  }
+  for (const day of analysis.evolucion_diaria) {
+    const f=date(day.fecha_financiera);
+    if (f<from || f>to) continue;
+    const w=financialWeek(f); const row=w && rows.get(daily ? f : w.inicio);
+    if (!row || !keys.every(k=>importeValido(day[k]))) return null;
+    keys.forEach(k=>{row[k]+=Number(day[k]);}); row.days+=1;
+  }
+  if (Array.isArray(analysis.ingresos_detalle)) {
+    for (const cut of analysis.ingresos_detalle) {
+      const f=date(cut.fecha_financiera);
+      if (f<from || f>to) continue;
+      const w=financialWeek(f); const row=w && rows.get(daily ? f : w.inicio);
+      if (!row) continue;
+      if (importeValido(cut.diferencia)) row.diferencia-=Number(cut.diferencia);
+      else row.differenceKnown=false;
+    }
+  } else rows.forEach(r=>{r.differenceKnown=false;});
+  return [...rows.values()].map(r=>({ ...r, otros:r.egresos-r.nomina, gpm:r.ingresos ? r.gm/r.ingresos*100 : 0, diferencia:r.differenceKnown ? Number(r.diferencia.toFixed(2)) : null }));
 }
 
 function movementRows(analysis) {
@@ -391,6 +448,59 @@ function CategoryComposition({ rows, categories, selectedCategory, selectedConce
   </div>;
 }
 
+// Comparativos por acordeón, sin alterar los totales ni las fórmulas oficiales.
+const WEEK_SECTION_COLUMNS = {
+  ingresos: [['Ingresos','ingresos'],['Diferencia','diferencia']],
+  egresos: [['Egresos','egresos'],['Nómina','nomina'],['Otros egresos','otros']],
+  rentabilidad: [['Ingresos','ingresos'],['Egresos','egresos'],['Resultado cambiario','resultado_cambiario'],['GM','gm'],['GPM','gpm']],
+  cambiario: [['Resultado cambiario','resultado_cambiario']],
+  prenomina: [['Prenómina de referencia','prenomina'],['Nómina real','nomina_real'],['Diferencia','nomina_diferencia']],
+  movimientos: [['Registros','registros'],['Ingresos','ingresos'],['Egresos','egresos']],
+  evolucion: [['Ingresos','ingresos'],['Egresos','egresos'],['GM','gm'],['GPM','gpm']]
+};
+function ResumenSemanalSeccion({section,weeks,baseAnalysis,negocioId,from,to,activeFrom,activeTo,hide,moneyDisplay,onView}) {
+  const [payroll,setPayroll] = useState(null);
+  const [loadError,setLoadError] = useState('');
+  const [retry,setRetry] = useState(0);
+  useEffect(()=>{
+    if(section!=='prenomina'||hide||!negocioId||weeks.length>12)return;
+    const ac=new AbortController();setPayroll(null);setLoadError('');
+    Promise.all(weeks.map(async w=>{
+      const params=new URLSearchParams({negocio_id:String(negocioId),fecha_inicio:w.desde,fecha_fin:w.hasta});
+      const res=await apiFetch(`${API_BASE_URL}/api/analisis-financiero?${params}`,{signal:ac.signal});
+      const body=await res.json();const range=body.filtros||body.periodo;
+      if(!res.ok||!body.success||date(range?.fecha_inicio)!==w.desde||date(range?.fecha_fin)!==w.hasta||(range.negocio_id!=null&&String(range.negocio_id)!==String(negocioId))||!body.comparacion_nomina)throw new Error('No se pudo consultar la prenómina de todas las semanas.');
+      return [w.key,body.comparacion_nomina];
+    })).then(rows=>{if(!ac.signal.aborted)setPayroll(new Map(rows));}).catch(e=>{if(!ac.signal.aborted)setLoadError(e.message||'No se pudo consultar la nómina.');});
+    return ()=>ac.abort();
+  },[section,hide,negocioId,weeks,retry]);
+  const records = useMemo(()=>section==='movimientos'?movementRows(baseAnalysis):[],[section,baseAnalysis]);
+  const weekTitle=w=>`Semana ${w.index} · ${w.month.slice(5)}/${w.month.slice(0,4)}`;
+  const openWeek=w=><button type="button" className="be-plain-cta" onClick={()=>onView(w.desde,w.hasta)}>{w.desde===activeFrom&&w.hasta===activeTo?'Ver detalle actual':'Ver →'}</button>;
+  const columns=WEEK_SECTION_COLUMNS[section]||[];
+  const summary=baseAnalysis?.resumen||{};
+  const matches=[['ingresos','total_ingresos'],['egresos','total_egresos'],['nomina','total_nomina'],['resultado_cambiario','resultado_cambiario'],['gm','gm']].every(([k,official])=>importeValido(summary[official])&&Math.abs(weeks.reduce((sum,w)=>sum+w[k],0)-Number(summary[official]))<.011);
+  const value=(w,k)=>{
+    if(k==='registros')return records.filter(r=>r.fecha>=w.desde&&r.fecha<=w.hasta).length;
+    if(k==='prenomina')return payroll?.get(w.key)?.prenomina_referencia;
+    if(k==='nomina_real')return payroll?.get(w.key)?.nomina_real;
+    if(k==='nomina_diferencia')return payroll?.get(w.key)?.diferencia;
+    return w[k];
+  };
+  const show=(w,k)=>{const v=value(w,k);return hide?'••••••':!importeValido(v)?'Sin dato':k==='gpm'?percentage(v):k==='registros'?String(v):moneyDisplay(v);};
+  return <div className="be-summary-detail">
+    <p className="be-note">Semanas del periodo general: {dateLabel(from)} — {dateLabel(to)}. Ver abre el detalle de esa semana en el mismo apartado y actualiza el intervalo activo del módulo.</p>
+    {section==='socios' ? <>
+      <div className="be-segmented" style={{display:'flex',gap:5,flexWrap:'wrap'}}>{weeks.map(w=><button type="button" key={w.key} title={`${dateLabel(w.desde)} — ${dateLabel(w.hasta)}`} onClick={()=>onView(w.desde,w.hasta)}>{weekTitle(w)}</button>)}</div>
+      <BosseSociosSemanas negocioId={negocioId} from={from} to={to} weeks={weeks} socios={baseAnalysis?.distribucion_socios||[]} hide={hide} autoLoad/>
+    </> : <>
+      {section==='prenomina' && (hide?<p className="be-note">Desactiva Privacidad para consultar los importes semanales de referencia.</p>:weeks.length>12?<p className="be-note">El comparativo de prenómina admite hasta 12 semanas. Puedes abrir cada semana individualmente.</p>:loadError?<p className="be-note" role="alert">{loadError} <button type="button" className="be-plain-cta" onClick={()=>setRetry(v=>v+1)}>Reintentar</button></p>:!payroll?<p className="be-note" role="status">Consultando la prenómina oficial de cada semana…</p>:<p className="be-note">La prenómina es referencial. No se prorratea ni se suma de nuevo a los egresos.</p>)}
+      <div className="be-table-wrap"><table className="be-table"><thead><tr><th>Semana</th>{columns.map(([label,k])=><th key={k}>{label}</th>)}<th>Detalle</th></tr></thead><tbody>{weeks.map(w=><tr key={w.key}><td data-label="Semana"><strong>{weekTitle(w)}</strong><br/><small>{dateLabel(w.desde)} — {dateLabel(w.hasta)}</small></td>{columns.map(([label,k])=><td key={k} data-label={label}>{show(w,k)}</td>)}<td data-label="Detalle">{openWeek(w)}</td></tr>)}</tbody></table></div>
+      {!matches && section!=='prenomina' && <p className="be-reconciliation-note">El desglose diario no concuerda con los totales oficiales. Verifica cada intervalo antes de utilizar las cifras.</p>}
+    </>}
+  </div>;
+}
+
 const accordionItems = [
   ['ingresos', 'coins', 'Ingresos', 'Todos los cortes de caja que forman el ingreso reconocido'],
   ['egresos', 'wallet', 'Egresos', 'Categorías, conceptos y cada gasto individual'],
@@ -403,13 +513,44 @@ const accordionItems = [
 ];
 
 export default function BosseFinanceEditorial({
-  analisis, fechaInicio = '', fechaFin = '', setFechaInicio = () => {}, setFechaFin = () => {},
+  analisis, fechaInicio = '', fechaFin = '', setFechaInicio = () => {}, setFechaFin = () => {}, onChangePeriod, routePeriod,
   onActualizar = () => {}, cargando = false, error = '',
   onExcel = () => {}, onPDF = () => {}, onBorderBro = () => {}, onPrivacyChange = () => {},
   borderBroAbierto = false, chat = null, activeSection = 'resumen', onActiveSectionChange = () => {},
   negocioNombre = 'BOSSE', negocioId, usuarioNombre = '', usuarioRol = ''
 }) {
   const [open, setOpen] = useState('egresos');
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [weeklySection, setWeeklySection] = useState(null);
+  const [localGrouping, setGrouping] = useState('semana');
+  const grouping=routePeriod?.grouping||localGrouping;
+  const [scope, setScope] = useState(null);
+  const [scopeSnapshot, setScopeSnapshot] = useState(null);
+  const [exportingGlobal, setExportingGlobal] = useState(false);
+  const [crossDimension,setCrossDimension] = useState("categoria");
+  const scopeRange = routePeriod ? {from:routePeriod.baseFrom,to:routePeriod.baseTo} : onChangePeriod ? {from:fechaInicio,to:fechaFin} : scope && scope.negocioId === negocioId ? scope : {from:fechaInicio,to:fechaFin};
+  const drilling = scopeRange.from !== fechaInicio || scopeRange.to !== fechaFin;
+  const responseScope = analisis?.filtros || analisis?.periodo;
+  const currentReady = Boolean(analisis && !cargando && !error && date(responseScope?.fecha_inicio) === fechaInicio && date(responseScope?.fecha_fin) === fechaFin && (responseScope?.negocio_id == null || String(responseScope.negocio_id) === String(negocioId)));
+  useEffect(()=>{
+    if (!currentReady || drilling) return;
+    setScopeSnapshot({negocioId, from:fechaInicio, to:fechaFin, data:analisis});
+  },[currentReady,drilling,negocioId,fechaInicio,fechaFin,analisis]);
+  useEffect(()=>{
+    if(!drilling)return;
+    if(scopeSnapshot?.negocioId===negocioId&&scopeSnapshot.from===scopeRange.from&&scopeSnapshot.to===scopeRange.to)return;
+    const controller=new AbortController();
+    const params=new URLSearchParams({negocio_id:negocioId,fecha_inicio:scopeRange.from,fecha_fin:scopeRange.to});
+    apiFetch(`${API_BASE_URL}/api/analisis-financiero?${params}`,{signal:controller.signal}).then(async response=>{
+      const data=await response.json();if(response.ok&&data?.success&&!controller.signal.aborted)setScopeSnapshot({negocioId,from:scopeRange.from,to:scopeRange.to,data});
+    }).catch(()=>{});
+    return()=>controller.abort();
+  },[drilling,negocioId,scopeRange.from,scopeRange.to,scopeSnapshot]);
+  const baseAnalysis = drilling && scopeSnapshot?.negocioId === negocioId && scopeSnapshot.from === scopeRange.from && scopeSnapshot.to === scopeRange.to ? scopeSnapshot.data : currentReady && !drilling ? analisis : null;
+  const baseSummary = baseAnalysis?.resumen || {};
+  const baseComparison = baseAnalysis?.comparacion || {};
+  const groupedLabel = grouping === 'dia' ? 'Día' : 'Semana';
+
   useEffect(() => { if (activeSection === 'resumen') setOpen(current => current ?? 'egresos'); }, [activeSection]);
   const [summaryCategory, setSummaryCategory] = useState('Todas');
   const [summaryConcept, setSummaryConcept] = useState('Todos');
@@ -419,6 +560,7 @@ export default function BosseFinanceEditorial({
   const [theme, setTheme] = useState(() => { try { return localStorage.getItem('bosse-editorial-theme') || 'light'; } catch { return 'light'; } });
   const [granularity, setGranularity] = useState('semana');
   const [chartDimension, setChartDimension] = useState('semana');
+  useEffect(()=>{if(routePeriod?.grouping&&routePeriod.grouping!=='total'){const level=drilling&&routePeriod.grouping==='semana'?'dia':routePeriod.grouping;setGranularity(level);setChartDimension(level);}},[routePeriod?.grouping,fechaInicio,fechaFin,drilling]);
   const [chartMetric, setChartMetric] = useState('ingresos-egresos');
   const [chartStyle, setChartStyle] = useState('barras-linea');
   const [search, setSearch] = useState('');
@@ -441,7 +583,14 @@ export default function BosseFinanceEditorial({
   const rawChart = useMemo(() => groupFinanceDays(
     (analisis?.evolucion_diaria || []).filter(r => date(r.fecha_financiera) >= fechaInicio && date(r.fecha_financiera) <= fechaFin), granularity
   ), [analisis, fechaInicio, fechaFin, granularity]);
-  const chart = rawChart;
+  const chart = useMemo(()=>{
+    if(!currentReady || !['semana','dia'].includes(granularity))return rawChart;
+    const groups=buildWeeklyBreakdown(analisis,fechaInicio,fechaFin,granularity);
+    if(!groups || !groups.length)return rawChart;
+    const keys=['ingresos','egresos','gm'];const official=['total_ingresos','total_egresos','gm'];
+    if(!keys.every((k,i)=>importeValido(summary[official[i]]) && Math.abs(groups.reduce((sum,g)=>sum+g[k],0)-Number(summary[official[i]]))<.011))return rawChart;
+    return groups.map(g=>({key:g.key,label:dateLabel(g.desde),ingresos:g.ingresos,egresos:g.egresos,gm:g.gm,gpm:g.ingresos?g.gpm:null}));
+  },[rawChart,currentReady,granularity,analisis,fechaInicio,fechaFin,summary]);
   const categories = useMemo(() => {
     // La agrupación oficial proviene de la misma vista SQL que el total de egresos.
     if (Array.isArray(analisis?.egresos_por_categoria)) {
@@ -482,7 +631,28 @@ export default function BosseFinanceEditorial({
   );
   const summaryPreviewRows = summaryAllRows ? summaryExpenseRows : summaryExpenseRows.slice(0, SUMMARY_PREVIEW_LIMIT);
   const summaryMoney = value => hide ? '••••••' : money(value);
-  const summaryOpen = key => { setOpen(key); setSummaryAllRows(false); };
+  const weeklyRows = useMemo(() => baseAnalysis ? buildWeeklyBreakdown(baseAnalysis,scopeRange.from,scopeRange.to,grouping==='dia'?'dia':'semana') : null,[baseAnalysis,scopeRange.from,scopeRange.to,grouping]);
+  const sectionWeeks = useMemo(() => baseAnalysis ? buildWeeklyBreakdown(baseAnalysis,scopeRange.from,scopeRange.to,'semana') : null,[baseAnalysis,scopeRange.from,scopeRange.to]);
+  const weeklySums = weeklyRows?.reduce((a,r)=>{['ingresos','egresos','nomina','otros','resultado_cambiario','gm'].forEach(k=>{a[k]+=r[k];}); return a;}, {ingresos:0,egresos:0,nomina:0,otros:0,resultado_cambiario:0,gm:0});
+  const weeklyMatches = weeklySums && [['ingresos','total_ingresos'],['egresos','total_egresos'],['nomina','total_nomina'],['resultado_cambiario','resultado_cambiario'],['gm','gm']].every(([k,official])=>importeValido(baseSummary[official]) && Math.abs(weeklySums[k]-Number(baseSummary[official]))<0.011);
+  const currentMonthWeeks = fechaInicio && fechaFin && financialMonthKey(fechaInicio) === financialMonthKey(fechaFin) ? financialMonthWeeks(financialMonthKey(fechaInicio)) : [];
+  const fullMonth = currentMonthWeeks.length ? [currentMonthWeeks[0].inicio,currentMonthWeeks[currentMonthWeeks.length-1].fin] : null;
+  const clearPeriodSelections = () => {setSelectedPeriod(null);setSelected(null);setSummaryCategory('Todas');setSummaryConcept('Todos');setSummaryAllRows(false);setSearch('');setCategory('Todas');setKind('Todos');setExploreFilters({...EMPTY_EXPLORER_FILTERS});};
+  const applyScope = (from,to,nextGrouping=grouping) => {
+    clearPeriodSelections();setWeeklySection(null);setBreakdownOpen(false);setScope({negocioId,from,to});setGrouping(nextGrouping);
+    if(nextGrouping!=='total'){setGranularity(nextGrouping);setChartDimension(nextGrouping);}
+    if(onChangePeriod) {onChangePeriod(from,to,{baseFrom:from,baseTo:to,grouping:nextGrouping});if(from===fechaInicio&&to===fechaFin)onActualizar();} else if(from===fechaInicio && to===fechaFin) onActualizar(); else {setFechaInicio(from);setFechaFin(to);}
+  };
+  const applyWeeklyRange = (from,to) => {
+    if(!drilling && currentReady){setScope({negocioId,from:fechaInicio,to:fechaFin});setScopeSnapshot({negocioId,from:fechaInicio,to:fechaFin,data:analisis});}
+    clearPeriodSelections();if(onChangePeriod)onChangePeriod(from,to,{baseFrom:scopeRange.from,baseTo:scopeRange.to,grouping});else{setFechaInicio(from);setFechaFin(to);}
+    if(grouping!=='total'){setGranularity(grouping==='semana'?'dia':grouping);setChartDimension(grouping==='semana'?'dia':grouping);}
+  };
+  const returnScope = () => {clearPeriodSelections();if(onChangePeriod)onChangePeriod(scopeRange.from,scopeRange.to,{baseFrom:scopeRange.from,baseTo:scopeRange.to,grouping});else{setFechaInicio(scopeRange.from);setFechaFin(scopeRange.to);}if(grouping!=='total'){setGranularity(grouping);setChartDimension(grouping);}};
+  const activeBreakdown = useMemo(()=>currentReady?buildWeeklyBreakdown(analisis,fechaInicio,fechaFin,grouping==='dia'?'dia':'semana'):null,[currentReady,analisis,fechaInicio,fechaFin,grouping]);
+  const periodName = (row) => grouping==='dia'?dateLabel(row.desde):`Semana ${row.index} · ${row.month.slice(5)}/${row.month.slice(0,4)}`;
+
+  const summaryOpen = key => { setOpen(key); setWeeklySection(null); setSummaryAllRows(false); };
   const seeSummaryInExplorer = (key, filters = {}) => {
     setSelectedPeriod(null);
     setCategory(filters.category || 'Todas');
@@ -521,17 +691,17 @@ export default function BosseFinanceEditorial({
     const scenarioOps = Number(simOptions.operatingChange) || 0;
     const scenarioPayroll = Number(simOptions.payrollChange) || 0;
     const currentScenario = calculateBorderBroScenario(summary, scenarioSales, scenarioOps, scenarioPayroll);
-    const heading = { evolucion: 'Evolución financiera', ingresos: 'Ingresos', egresos: 'Egresos', socios: 'Distribución por socio', cambiario: 'Resultado cambiario', prenomina: 'Prenómina vs nómina real', movimientos: 'Movimientos', graficas: 'Datos de la gráfica', 'graficas-seleccion': 'Movimientos de la selección de la gráfica', borderbro: 'BorderBro' }[section] || segmentTitle;
-    const metadata = (section === 'graficas' || section === 'graficas-seleccion') ?
+    const heading = { semanal: grouping==='dia'?'Desglose diario':'Desglose por semana financiera', evolucion: 'Evolución financiera', ingresos: 'Ingresos', egresos: 'Egresos', socios: 'Distribución por socio', cambiario: 'Resultado cambiario', prenomina: 'Prenómina vs nómina real', movimientos: 'Movimientos', graficas: 'Datos de la gráfica', 'graficas-seleccion': 'Movimientos de la selección de la gráfica', borderbro: 'BorderBro' }[section] || segmentTitle;
+    const metadata = section === 'semanal' ? [['BOSSE · '+heading],['Negocio',negocioNombre],['Periodo general',scopeRange.from,scopeRange.to],['Desglose',grouping],[]] : (section === 'graficas' || section === 'graficas-seleccion') ?
       [['BOSSE · ' + heading], ['Negocio', negocioNombre], ['Periodo consultado', fechaInicio, fechaFin],
         ['Rango seleccionado', rangeLabel], ['Agrupar por', chartDimension], ['Métrica', chartMetric],
         ['Tipo de movimientos', kind], ['Categoría', category], ['Búsqueda', search],
         ['Movimientos de la selección', Array.isArray(options.recordKeys) ? options.recordKeys.length : filtered.length], []] : section === 'borderbro' ? [['BOSSE · BorderBro'], ['Negocio', negocioNombre], ['Periodo consultado', fechaInicio, fechaFin], ['Alcance', 'Hallazgos deterministas basados en movimientos disponibles; simulaciones no son registros reales'], ['Escenario: ventas (%)', scenarioSales], ['Escenario: gastos operativos (%)', scenarioOps], ['Escenario: nómina (%)', scenarioPayroll], []] : section === 'explorar' ? [ ['BOSSE · Explorar movimientos'], ['Negocio', negocioNombre], ['Periodo consultado', fechaInicio, fechaFin], ['Alcance', 'Solo movimientos incluidos en el análisis financiero'], ...Object.entries(exploreFilters).filter(([k,v]) => k === 'recordKeys' ? Array.isArray(v) && v.length > 0 : String(v ?? '') !== String(EMPTY_EXPLORER_FILTERS[k] ?? '')).map(([k,v]) => [`Filtro: ${k}`, k === 'recordKeys' ? `${v.length} registros exactos del hallazgo` : v]), ['Número de registros exportados', exploreFiltered.length], []] : [['BOSSE · ' + heading], ['Negocio', negocioNombre], ['Periodo consultado', fechaInicio, fechaFin], ['Filtro de movimientos', kind], ['Categoría', category], ['Periodo seleccionado', rangeLabel], ['Categoría en resumen', section === 'egresos' ? summaryCategory : 'Todas'], ['Concepto en resumen', section === 'egresos' ? summaryConcept : 'Todos'], []];
-    const rows = section === 'graficas' && ['categoria', 'concepto'].includes(chartDimension) ?
+    const rows = section === 'semanal' ? [['Mes financiero',groupedLabel,'Desde','Hasta','Ingresos','Diferencia','Egresos','Nómina','Otros egresos','Resultado cambiario','GM','GPM (%)'], ...(weeklyRows || []).map(r=>[r.month,grouping==='dia'?r.desde:r.index,r.desde,r.hasta,r.ingresos,r.diferencia,r.egresos,r.nomina,r.otros,r.resultado_cambiario,r.gm,r.gpm])] : section === 'graficas' && ['categoria', 'concepto'].includes(chartDimension) ?
       [ [chartDimension === 'categoria' ? 'Categoría' : 'Concepto', 'Ingresos por movimientos', 'Egresos por movimientos', 'Nómina incluida', 'Registros'],
         ...summarizeMovementGroups(movements, chartDimension).map(r => [r.label, r.ingresos, r.egresos, r.nomina, r.count]) ] :
       (section === 'evolucion' || section === 'graficas') ? [ ['Periodo', 'Ingresos', 'Egresos', 'GM', 'GPM'], ...chart.map(r => [r.key, r.ingresos, r.egresos, r.gm, r.gpm])] :
-      section === 'socios' ? [['Socio', 'Participación (%)', 'Ganancia del GM', 'Adelantos', 'Devoluciones', 'Saldo de adelantos'], ...socios.map(s => [s.socio, s.porcentaje_participacion, s.participacion_gm, s.adelantos, s.devoluciones, s.saldo_adelantos])] :
+      section === 'socios' ? [['Socio', 'Participación (%)', 'Ganancia del GM', 'Adelantos', 'Devoluciones', 'Total a repartir'], ...socios.map(s => [s.socio, s.porcentaje_participacion, s.participacion_gm, s.adelantos, s.devoluciones, totalRepartir(s)])] :
       section === 'cambiario' ? [['Folio', 'Monto USD', 'Tipo de cambio', 'Resultado MXN'], ...divisas.map(d => [d.corte_folio || `Corte ${d.corte_id}`, d.monto_usd, d.tipo_cambio_realizado, d.resultado_cambiario_mxn])] :
       section === 'prenomina' ? [['Indicador', 'Importe MXN'], ['Prenómina estimada', comparacionNomina.prenomina_referencia], ['Nómina real', comparacionNomina.nomina_real], ['Diferencia', comparacionNomina.diferencia], ...prenominas.map(p => [`Prenómina ${p.id ?? ''}`, p.monto_total ?? p.total ?? p.importe ?? null])] :
       section === 'rentabilidad' ? [['Indicador', 'Valor MXN'], ['Ingresos', total], ['Egresos', expense], ['Resultado cambiario', summary.resultado_cambiario], ['GM', gm], ['GPM (%)', summary.gpm]] :
@@ -542,7 +712,7 @@ export default function BosseFinanceEditorial({
     return { heading, rows: [...metadata, ...rows].map(r => r.map(safeExcelValue)) };
   };
   const exportSection = (section, format, options = {}) => {
-    if (hide || !analisis) return;
+    if (hide || !currentReady) return;
     setExportError('');
     const { heading, rows } = exportRows(section, options);
     try {
@@ -550,17 +720,41 @@ export default function BosseFinanceEditorial({
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         sheet['!cols'] = [{ wch: 28 }, { wch: 22 }, { wch: 25 }, { wch: 30 }, { wch: 23 }, { wch: 22 }, { wch: 18 }];
         const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, 'BOSSE');
-        XLSX.writeFile(book, `BOSSE_${section}_${fechaInicio}_${fechaFin}.xlsx`);
+        XLSX.writeFile(book, `BOSSE_${section}_${section==='semanal'?scopeRange.from:fechaInicio}_${section==='semanal'?scopeRange.to:fechaFin}.xlsx`);
       } else {
         // El diálogo nativo permite "Guardar como PDF" sin trasladar datos a un servicio externo.
         const printable = rows.map(r => `<tr>${r.map(c => `<td>${html(c)}</td>`).join('')}</tr>`).join('');
         const pane = window.open('', '_blank');
         if (!pane) { setExportError('Permite ventanas emergentes para abrir la impresión y guardar como PDF.'); return; }
         pane.document.open();
-        pane.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>BOSSE · ${html(heading)}</title><style>body{font:12px Arial,sans-serif;color:#27231e;padding:35px}h1{font:normal 28px Georgia,serif}table{border-collapse:collapse;width:100%;margin-top:20px}td{border-bottom:1px solid #ddd;padding:8px;vertical-align:top;overflow-wrap:anywhere}tr:first-child{font-weight:bold;background:#f1ece4}@page{size:A4 landscape;margin:15mm}</style></head><body><h1>${html(heading)}</h1><p>BOSSE · ${html(negocioNombre)} · ${html(fechaInicio)} a ${html(fechaFin)}</p><table>${printable}</table><script>window.onload=function(){window.print();};</script></body></html>`);
+        pane.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>BOSSE · ${html(heading)}</title><style>body{font:12px Arial,sans-serif;color:#27231e;padding:35px}h1{font:normal 28px Georgia,serif}table{border-collapse:collapse;width:100%;margin-top:20px}td{border-bottom:1px solid #ddd;padding:8px;vertical-align:top;overflow-wrap:anywhere}tr:first-child{font-weight:bold;background:#f1ece4}@page{size:A4 landscape;margin:15mm}</style></head><body><h1>${html(heading)}</h1><p>BOSSE · ${html(negocioNombre)} · ${html(section==='semanal'?scopeRange.from:fechaInicio)} a ${html(section==='semanal'?scopeRange.to:fechaFin)}</p><table>${printable}</table><script>window.onload=function(){window.print();};</script></body></html>`);
         pane.document.close();
       }
     } catch (e) { setExportError(`No se pudo exportar ${heading}: ${e.message}`); }
+  };
+  const globalExport = async format => {
+    if(hide || !currentReady || exportingGlobal) return;
+    if(grouping==='total' || drilling || !activeBreakdown || activeBreakdown.length<2 || !weeklyMatches) return format==='excel'?onExcel():onPDF();
+    setExportingGlobal(true);setExportError('');
+    const rangeStart=fechaInicio, rangeEnd=fechaFin;
+    const baseRows=[['BOSSE · Análisis financiero'],['Negocio',negocioNombre],['Periodo',rangeStart,rangeEnd],[],['Indicador','Importe'],['Ingresos',summary.total_ingresos],['Diferencia',diferenciaDelPeriodo(analisis)],['Egresos',summary.total_egresos],['Nómina',summary.total_nomina],['Otros egresos',summary.total_egresos_operativos],['Resultado cambiario',summary.resultado_cambiario],['GM',summary.gm],['GPM (%)',summary.gpm]];
+    const compareRows=[['Periodo','Desde','Hasta','Ingresos','Diferencia','Egresos','Nómina','Otros egresos','Resultado cambiario','GM','GPM (%)'],...activeBreakdown.map(r=>[periodName(r),r.desde,r.hasta,r.ingresos,r.diferencia,r.egresos,r.nomina,r.otros,r.resultado_cambiario,r.gm,r.gpm])];
+    const socioRows=data=>[['Socio','Participación (%)','Ganancia del GM','Adelantos','Devoluciones','Total a repartir'],...(data.distribucion_socios||[]).map(s=>[s.socio,s.porcentaje_participacion,s.participacion_gm,s.adelantos,s.devoluciones,totalRepartir(s)])];
+    const movementsHeader=['Fecha','Tipo','Folio','Categoría','Proveedor','Concepto','Importe MXN'];
+    const movementCells=rows=>rows.map(r=>[r.fecha,r.type,r.folio,r.categoria,r.proveedor,r.concepto,r.monto]);
+    const sections=[['Resumen consolidado',baseRows],['Comparativo '+groupedLabel.toLowerCase(),compareRows],['Distribución por socio',socioRows(analisis)],['Movimientos detallados',[movementsHeader,...movementCells(movements)]]];
+    // Datos diarios oficiales para cada intervalo. No se prorratean socios ni prenómina.
+    activeBreakdown.forEach(r=>sections.push([`${groupedLabel} ${r.desde}`,[['Periodo',r.desde,r.hasta],compareRows[0],...compareRows.slice(1).filter(x=>x[1]===r.desde),[],movementsHeader,...movementCells(movements.filter(m=>m.fecha>=r.desde&&m.fecha<=r.hasta))]]));
+    try {
+      if(format==='excel'){
+        const book=XLSX.utils.book_new();sections.forEach(([name,rows])=>XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(rows.map(r=>r.map(safeExcelValue))),name.slice(0,31)));
+        XLSX.writeFile(book,`BOSSE_Analisis_${rangeStart}_${rangeEnd}.xlsx`);
+      } else {
+        const pane=window.open('','_blank');if(!pane)throw new Error('Permite ventanas emergentes para abrir el PDF.');
+        const tables=sections.map(([name,rows])=>`<section><h2>${html(name)}</h2><table>${rows.map(r=>`<tr>${r.map(c=>`<td>${html(c)}</td>`).join('')}</tr>`).join('')}</table></section>`).join('');
+        pane.document.open();pane.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>BOSSE · Análisis financiero</title><style>body{font:12px Arial,sans-serif;color:#27231e;padding:24px}table{border-collapse:collapse;width:100%}td{padding:6px;border-bottom:1px solid #ddd;overflow-wrap:anywhere}h2{font:20px Georgia,serif}section{margin-bottom:22px}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}</style></head><body>${tables}<script>window.onload=function(){window.print();};</script></body></html>`);pane.document.close();
+      }
+    } catch(e){setExportError(e.message||'No fue posible exportar el análisis.');}finally{setExportingGlobal(false);}
   };
   const saveView = () => {
     const name = window.prompt('Nombre de esta vista:', `Gráfica ${granularity}`);
@@ -621,11 +815,62 @@ export default function BosseFinanceEditorial({
       </div>
       <Reconciliation expected={expense} rows={expenseRows} label="periodo completo" hide={hide}/>
     </div>,
-    socios: <><p className="be-note">Las participaciones provienen de Administración. Los adelantos no modifican GM ni GPM y deben asignarse al mes correspondiente antes de determinar el pago final.</p><div className="be-table-wrap"><table className="be-table"><thead><tr><th>Socio</th><th>Participación</th><th>Ganancia del GM</th><th>Adelantos</th><th>Devoluciones</th><th>Saldo de adelantos</th></tr></thead><tbody>{socios.map(s => <tr key={s.id}><td data-label="Socio">{s.socio}</td><td data-label="Participación">{percentage(s.porcentaje_participacion)}</td><td data-label="Ganancia">{moneyDisplay(s.participacion_gm)}</td><td data-label="Adelantos">{moneyDisplay(s.adelantos)}</td><td data-label="Devoluciones">{moneyDisplay(s.devoluciones)}</td><td data-label="Saldo">{moneyDisplay(s.saldo_adelantos)}</td></tr>)}</tbody></table></div>{!socios.length && <p className="be-note">No hay participaciones disponibles para este periodo.</p>}<p className="be-note">Pendiente por pagar: requiere conciliación de adelantos asignados al mes; no se estima a partir del saldo histórico.</p></>,
+    socios: <><p className="be-note">Las participaciones provienen de Administración. Los adelantos no modifican GM ni GPM y deben asignarse al mes correspondiente antes de determinar el pago final.</p><div className="be-table-wrap"><table className="be-table"><thead><tr><th>Socio</th><th>Participación</th><th>Ganancia del GM</th><th>Adelantos</th><th>Devoluciones</th><th>Total a repartir</th></tr></thead><tbody>{socios.map(s => <tr key={s.id}><td data-label="Socio">{s.socio}</td><td data-label="Participación">{percentage(s.porcentaje_participacion)}</td><td data-label="Ganancia">{moneyDisplay(s.participacion_gm)}</td><td data-label="Adelantos">{moneyDisplay(s.adelantos)}</td><td data-label="Devoluciones">{moneyDisplay(s.devoluciones)}</td><td data-label="Total a repartir">{moneyDisplay(totalRepartir(s))}</td></tr>)}</tbody></table></div>{!socios.length && <p className="be-note">No hay participaciones disponibles para este periodo.</p>}<p className="be-note">Total a repartir = ganancia del GM − adelantos + devoluciones del periodo. No registra un pago ni modifica el GM.</p></>,
     cambiario: <><div className="be-big-number">Resultado realizado: {moneyDisplay(summary.resultado_cambiario)}</div><div className="be-table-wrap"><table className="be-table"><thead><tr><th>Corte</th><th>USD convertido</th><th>Tipo de cambio</th><th>Resultado MXN</th><th>Origen</th></tr></thead><tbody>{divisas.map((d, i) => <tr key={d.detalle_id || i}><td data-label="Corte">{d.corte_folio || `Corte ${d.corte_id}`}</td><td data-label="USD">{hide ? '••••••' : d.monto_usd}</td><td data-label="TC">{d.tipo_cambio_realizado}</td><td data-label="Resultado">{moneyDisplay(d.resultado_cambiario_mxn)}</td><td data-label="Ver">{movements.some(r => r.type === 'Ingreso' && String(r.id) === String(d.corte_id)) ? <button type="button" onClick={() => setSelected(movements.find(r => r.type === 'Ingreso' && String(r.id) === String(d.corte_id)))}>Ver corte</button> : '—'}</td></tr>)}</tbody></table></div>{!divisas.length && <p className="be-note">Sin conversiones realizadas durante el periodo.</p>}</>,
     prenomina: <><div className="be-mini-stats"><div><span>Prenómina estimada</span><strong>{moneyDisplay(wagesExpected)}</strong></div><div><span>Nómina real</span><strong>{moneyDisplay(wagesActual)}</strong></div><div><span>Diferencia</span><strong>{moneyDisplay(wagesDiff)}</strong></div></div><p className="be-note">La prenómina es referencia, no un egreso adicional. La contabilidad usa exclusivamente la nómina real registrada.</p><div className="be-table-wrap"><table className="be-table"><thead><tr><th>Referencia</th><th>Periodo</th><th>Importe</th></tr></thead><tbody>{prenominas.map((p, i) => <tr key={p.id || i}><td data-label="Referencia">Prenómina {p.id || i + 1}</td><td data-label="Periodo">{date(p.fecha_inicio || p.fecha)}</td><td data-label="Importe">{moneyDisplay(p.monto_total ?? p.total ?? p.importe)}</td></tr>)}</tbody></table></div></>,
     movimientos: <MovementTable rows={filtered} hide={hide} onOpen={setSelected}/>
   };
+  const crossPeriods = currentReady && grouping!=='total' ? activeBreakdown || [] : [];
+  const crossRows = new Map();
+  if(activeSection==='graficas' && crossPeriods.length>1) {
+    for(const row of movements){
+      if(row.type==='Ingreso')continue;
+      const interval=crossPeriods.find(g=>row.fecha>=g.desde&&row.fecha<=g.hasta);if(!interval)continue;
+      const name=row[crossDimension] || 'Sin dato';
+      if(!crossRows.has(name))crossRows.set(name,{total:0,groups:new Map()});
+      const item=crossRows.get(name);item.total+=num(row.monto);item.groups.set(interval.key,(item.groups.get(interval.key)||0)+num(row.monto));
+    }
+  }
+  const crossPanel = crossPeriods.length>1 && <details className="be-card" style={{margin:'12px 0',padding:'12px'}}><summary>Comparativo de egresos por {grouping==='dia'?'día':'semana'}</summary>
+    <div className="be-summary-detail-top" style={{marginTop:12}}><div><h3>Desglose por dimensión</h3><p>Sumas de los movimientos de egresos disponibles. Incluye nómina real, no incluye ajustes cambiarios.</p></div><label>Agrupar por <select value={crossDimension} onChange={e=>setCrossDimension(e.target.value)}><option value="categoria">Categoría</option><option value="proveedor">Proveedor</option></select></label></div>
+    <div className="be-table-wrap"><table className="be-table"><thead><tr><th>{crossDimension==='categoria'?'Categoría':'Proveedor'}</th>{crossPeriods.map(g=><th key={g.key}>{periodName(g)}</th>)}<th>Total</th></tr></thead><tbody>{[...crossRows].sort((a,b)=>b[1].total-a[1].total).map(([name,item])=><tr key={name}><td data-label="Grupo">{name}</td>{crossPeriods.map(g=><td key={g.key} data-label={periodName(g)}>{moneyDisplay(item.groups.get(g.key)||0)}</td>)}<td data-label="Total"><strong>{moneyDisplay(item.total)}</strong></td></tr>)}</tbody></table></div>{!crossRows.size&&<p className="be-note">Sin egresos para comparar.</p>}
+  </details>;
+  const breakdownPanel = (<section className="be-card" style={{margin:'12px 0', padding:'14px'}} aria-label="Desglose del periodo general">
+        <div className="be-summary-detail-top" style={{flexWrap:'wrap', gap:8, alignItems:'center', marginBottom:breakdownOpen?10:0}}>
+          <div><h3 style={{fontFamily:"Georgia, 'Times New Roman', serif",fontWeight:600,lineHeight:1.16,margin:0}}>Desglose por {grouping==='dia'?'día':'semana financiera'}</h3>{breakdownOpen && <p>Periodo general: {dateLabel(scopeRange.from)} — {dateLabel(scopeRange.to)} · Consulta un intervalo para actualizar todo el módulo.</p>}</div>
+          <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+            {breakdownOpen && <ExportButtons section="semanal" disabled={hide || !weeklyRows || !weeklyMatches} onExport={exportSection}/>}
+            <button type="button" className="be-plain-cta" aria-expanded={breakdownOpen} aria-controls="be-general-breakdown" onClick={()=>setBreakdownOpen(v=>!v)}>{breakdownOpen?'Ocultar desglose −':'Ver desglose +'}</button>
+          </div>
+        </div>
+        {breakdownOpen && <div id="be-general-breakdown">{!weeklyRows ? <p className="be-note">No hay desglose disponible para este periodo.</p> : <>
+          <div className="be-table-wrap"><table className="be-table"><thead><tr><th>Periodo</th><th>Ingresos</th><th>Diferencia</th><th>Egresos</th><th>Nómina</th><th>Otros egresos</th><th>Resultado cambiario</th><th>GM</th><th>GPM</th><th>Detalle</th></tr></thead><tbody>
+          {weeklyRows.map(r=><tr key={r.key} style={r.desde===fechaInicio&&r.hasta===fechaFin?{fontWeight:600}:undefined}>
+            <td data-label="Periodo"><strong>{periodName(r)}</strong><br/><small>{dateLabel(r.desde)} — {dateLabel(r.hasta)}</small>{!r.days && <><br/><small>Sin movimientos</small></>}</td>
+            {[["Ingresos",r.ingresos],["Diferencia",r.diferencia],["Egresos",r.egresos],["Nómina",r.nomina],["Otros egresos",r.otros],["Resultado cambiario",r.resultado_cambiario],["GM",r.gm]].map(([label,value])=><td key={label} data-label={label}>{moneyDisplay(value)}</td>)}
+            <td data-label="GPM">{hide?'••••••':percentage(r.gpm)}</td>
+            <td data-label="Detalle">{r.desde===fechaInicio && r.hasta===fechaFin ? 'Actual' : <button type="button" className="be-plain-cta" disabled={!currentReady} onClick={()=>applyWeeklyRange(r.desde,r.hasta)}>Ver →</button>}</td>
+          </tr>)}
+          <tr><td data-label="Periodo"><strong>Total del periodo</strong></td>
+            {[["Ingresos",baseSummary.total_ingresos],["Diferencia",diferenciaDelPeriodo(baseAnalysis)],["Egresos",baseSummary.total_egresos],["Nómina",baseSummary.total_nomina],["Otros egresos",baseSummary.total_egresos_operativos],["Resultado cambiario",baseSummary.resultado_cambiario],["GM",baseSummary.gm]].map(([label,value])=><td key={label} data-label={label}><strong>{moneyDisplay(value)}</strong></td>)}
+            <td data-label="GPM"><strong>{hide?'••••••':percentage(baseSummary.gpm)}</strong></td><td data-label="Detalle">—</td></tr>
+          </tbody></table></div>
+          {!weeklyMatches && <p className="be-reconciliation-note">El desglose diario no concuerda con los totales oficiales. Se conservan los indicadores oficiales del periodo.</p>}
+          <p className="be-note">Los rangos parciales incluyen únicamente las fechas consultadas. El GPM total se calcula sobre el GM y los ingresos totales, no como promedio de semanas.</p>
+        </>}</div>}
+      </section>);
+  const scopeNav = <section className="be-card" style={{margin:'12px 0',padding:'12px'}} aria-label="Navegación del periodo financiero">
+    <div className="be-summary-detail-top" style={{flexWrap:'wrap',gap:8}}><div><h3>Explorar el periodo</h3><p>Periodo general: {dateLabel(scopeRange.from)} — {dateLabel(scopeRange.to)}{drilling ? ` · Detalle: ${dateLabel(fechaInicio)} — ${dateLabel(fechaFin)}` : ' · Consolidado'}</p></div>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        {drilling && <button type="button" className="be-plain-cta" disabled={cargando} onClick={returnScope}>← Volver al consolidado</button>}
+        {!drilling && fullMonth && (fullMonth[0]!==fechaInicio||fullMonth[1]!==fechaFin) && <button type="button" className="be-plain-cta" disabled={cargando} onClick={()=>applyScope(...fullMonth)}>Ver mes completo →</button>}
+      </div></div>
+    {grouping!=='total' && weeklyRows?.length>0 && <div className="be-segmented" style={{display:'flex',flexWrap:'wrap',gap:5,marginTop:8}}>
+      <button type="button" className={!drilling?'active':''} disabled={cargando} onClick={returnScope}>Consolidado</button>
+      {weeklyRows.length<=12 ? weeklyRows.map(r=><button key={r.key} type="button" className={r.desde===fechaInicio&&r.hasta===fechaFin?'active':''} disabled={cargando} title={`${dateLabel(r.desde)} — ${dateLabel(r.hasta)}`} onClick={()=>applyWeeklyRange(r.desde,r.hasta)}>{periodName(r)}</button>) : <select aria-label="Elegir intervalo" disabled={cargando} value={weeklyRows.find(r=>r.desde===fechaInicio&&r.hasta===fechaFin)?.key||''} onChange={e=>{const r=weeklyRows.find(w=>w.key===e.target.value);if(r)applyWeeklyRange(r.desde,r.hasta);else returnScope();}}><option value="">Todos los intervalos</option>{weeklyRows.map(r=><option key={r.key} value={r.key}>{periodName(r)} · {dateLabel(r.desde)} — {dateLabel(r.hasta)}</option>)}</select>}
+    </div>}
+    {drilling && currentReady && <p className="be-note">Detalle activo · Ingresos {moneyDisplay(summary.total_ingresos)} · Egresos {moneyDisplay(summary.total_egresos)} · GM {moneyDisplay(summary.gm)} · GPM {hide?'••••••':percentage(summary.gpm)}</p>}
+  </section>;
   return <div className="be-page" data-theme={theme}>
     <header className="be-unified-header">
       <div className="be-unified-identity">
@@ -641,14 +886,12 @@ export default function BosseFinanceEditorial({
               <span><small>Periodo analizado</small><strong>{dateLabel(fechaInicio)} — {dateLabel(fechaFin)}</strong></span>
               <BosseFinanceIcon name="chevronRight" size={15}/>
             </summary>
-            <div className="be-period-popup" aria-label="Cambiar periodo analizado">
-              <label>Desde <input aria-label="Desde" type="date" value={fechaInicio} max={fechaFin} onChange={e => {setFechaInicio(e.target.value); setSelectedPeriod(null);}}/></label>
-              <label>Hasta <input aria-label="Hasta" type="date" value={fechaFin} min={fechaInicio} onChange={e => {setFechaFin(e.target.value); setSelectedPeriod(null);}}/></label>
-              <button type="button" className="be-unified-update" onClick={onActualizar} disabled={cargando}>{cargando ? 'Actualizando…' : 'Aplicar periodo'}</button>
-            </div>
+            <BosseSelectorPeriodo fechaInicio={fechaInicio} fechaFin={fechaFin}
+              setFechaInicio={setFechaInicio} setFechaFin={setFechaFin} onActualizar={onActualizar} grouping={grouping} onApplyPeriod={applyScope}
+              cargando={cargando} onClearSelection={()=>setSelectedPeriod(null)}/>
           </details>
-          <button type="button" onClick={onPDF} disabled={!analisis || hide}><BosseFinanceIcon name="pdf" size={18}/> PDF</button>
-          <button type="button" onClick={onExcel} disabled={!analisis || hide}><BosseFinanceIcon name="excel" size={18}/> Excel</button>
+          <button type="button" onClick={()=>globalExport("pdf")} disabled={!currentReady || hide || exportingGlobal}><BosseFinanceIcon name="pdf" size={18}/> PDF</button>
+          <button type="button" onClick={()=>globalExport("excel")} disabled={!currentReady || hide || exportingGlobal}><BosseFinanceIcon name="excel" size={18}/> Excel</button>
         </div>
         <div className="be-unified-actions">
           {activeSection !== 'resumen' && <button type="button" className="be-back-summary" onClick={() => changeSection('resumen')}><BosseFinanceIcon name="back" size={16}/> Volver a Resumen</button>}
@@ -665,42 +908,57 @@ export default function BosseFinanceEditorial({
       ].map(([key,icon,label]) => <button key={key} type="button" className={activeSection===key?'active':''} aria-current={activeSection===key?'page':undefined} onClick={() => changeSection(key)}><BosseFinanceIcon name={icon} size={18}/>{label}</button>)}
     </nav>
     <nav className="be-mobile-tabs" aria-label="Secciones financieras">{[['resumen', 'Resumen'], ['explorar', 'Explorar'], ['graficas', 'Gráficas'], ['borderbro', 'BorderBro']].map(([key, name]) => <button key={key} type="button" className={activeSection === key ? 'active' : ''} onClick={() => changeSection(key)}>{name}</button>)}</nav>
-    {error && <p className="be-error" role="alert">{error}</p>}{exportError && <p className="be-error" role="alert">{exportError}</p>}
+    {exportError && <p className="be-error" role="alert">{exportError}</p>}
     {analisis?.tpv_aviso && <p role="status" className="be-note">{analisis.tpv_aviso}</p>}
-    {activeSection === 'resumen' && <>
+    {drilling&&!baseAnalysis&&<p role="status" className="be-note">El consolidado general aún no está disponible; los indicadores corresponden al intervalo activo.</p>}
+    {scopeNav}
+    {!currentReady && <QueryState loading={!error} error={error} label="el análisis del periodo" onRetry={onActualizar}/>}
+    {currentReady && activeSection !== 'resumen' && grouping!=='total' && breakdownPanel}
+    {currentReady && activeSection === 'resumen' && <>
+      {drilling && baseAnalysis && <p className="be-note"><strong>Indicadores del periodo general</strong> · {dateLabel(scopeRange.from)} — {dateLabel(scopeRange.to)}. El detalle inferior corresponde al intervalo activo.</p>}
       <div className="be-overview-kpis" aria-label="Indicadores del periodo">
         {[
-          { key: 'ingresos', icon: 'coins', title: 'Ingresos', value: total, variation: comparison.ingresos },
-          { key: 'egresos', icon: 'wallet', title: 'Egresos', value: expense, variation: comparison.egresos },
-          { key: 'rentabilidad', icon: 'chart', title: 'GM · Margen de ganancia', value: gm, variation: comparison.gm, highlight: true },
-          { key: 'rentabilidad', icon: 'percent', title: 'GPM · % Margen', value: summary.gpm, variation: comparison.gpm, percent: true },
-          { key: 'prenomina', icon: 'people', title: 'Nómina', value: summary.total_nomina, variation: comparison.nomina },
-          { key: 'egresos', icon: 'layers', title: 'Otros egresos', value: summary.total_egresos_operativos, caption: 'Egresos sin nómina' }
+          { key: 'ingresos', icon: 'coins', title: 'Ingresos', value: (baseAnalysis?.resumen?.total_ingresos ?? total), variation: (baseAnalysis ? baseComparison : comparison).ingresos },
+          { key: 'egresos', icon: 'wallet', title: 'Egresos', value: (baseAnalysis?.resumen?.total_egresos ?? expense), variation: (baseAnalysis ? baseComparison : comparison).egresos },
+          { key: 'rentabilidad', icon: 'chart', title: 'GM · Margen de ganancia', value: (baseAnalysis?.resumen?.gm ?? gm), variation: (baseAnalysis ? baseComparison : comparison).gm, highlight: true },
+          { key: 'rentabilidad', icon: 'percent', title: 'GPM · % Margen', value: (baseAnalysis?.resumen?.gpm ?? summary.gpm), variation: (baseAnalysis ? baseComparison : comparison).gpm, percent: true },
+          { key: 'prenomina', icon: 'people', title: 'Nómina', value: (baseAnalysis?.resumen?.total_nomina ?? summary.total_nomina), variation: (baseAnalysis ? baseComparison : comparison).nomina },
+          { key: 'egresos', icon: 'layers', title: 'Otros egresos', value: (baseAnalysis?.resumen?.total_egresos_operativos ?? summary.total_egresos_operativos), caption: 'Egresos sin nómina' }
         ].map((item, index) => <button key={`${item.title}-${index}`} type="button" className={`be-overview-kpi ${item.highlight ? 'highlight' : ''} ${open === item.key ? 'selected' : ''}`} onClick={() => summaryOpen(item.key)} aria-label={`Ver desglose de ${item.title}`}>
           <span className="be-overview-kpi-label"><span aria-hidden="true" className="be-overview-kpi-icon"><BosseFinanceIcon name={item.icon} size={23}/></span>{item.title}</span>
           <strong>{item.percent ? (hide ? '••••••' : percentage(item.value)) : moneyDisplay(item.value)}</strong>
           {item.caption ? <small className="be-kpi-caption">{item.caption}</small> : <><Trend data={item.variation} pp={item.percent} hide={hide}/><small className="be-kpi-comparison">vs. periodo anterior</small></>}
+          {item.key==='ingresos' && <small className="be-kpi-comparison">Diferencia: {moneyDisplay(diferenciaDelPeriodo(baseAnalysis || analisis))}</small>}
           <span className="be-kpi-instruction">Ver desglose ↗</span>
         </button>)}
       </div>
+      {grouping!=='total' && breakdownPanel}
       <div className="be-summary-columns">
         <main className="be-summary-main">
-          <div className="be-summary-intro"><div><span aria-hidden="true" className="be-gold-symbol"><BosseFinanceIcon name="layers" size={27}/></span><div><h2>¿Qué conforma estos números?</h2><p>Haz clic en una sección para ver cada concepto y movimiento, aquí mismo.</p></div></div><span className="be-summary-tip">ⓘ Cada cifra tiene su desglose</span></div>
+          <div className="be-summary-intro"><div><span aria-hidden="true" className="be-gold-symbol"><BosseFinanceIcon name="layers" size={27}/></span><div><h2>¿Qué conforma estos números?</h2><p>{drilling ? `Detalle: ${dateLabel(fechaInicio)} — ${dateLabel(fechaFin)}. ` : ""}Haz clic en una sección para ver cada concepto y movimiento, aquí mismo.</p></div></div><span className="be-summary-tip">ⓘ Cada cifra tiene su desglose</span></div>
           <div className="be-overview-accordion">{accordionItems.map(([key, icon, label, description]) => <section className={`be-overview-section ${open === key ? 'open' : ''}`} key={key}>
-            <div className="be-overview-section-head"><button type="button" className="be-overview-section-toggle" aria-expanded={open === key} aria-controls={`be-detail-${key}`} onClick={() => { setOpen(x => x === key ? null : key); setSummaryAllRows(false); }}>
+            <div className="be-overview-section-head"><button type="button" className="be-overview-section-toggle" aria-expanded={open === key} aria-controls={`be-detail-${key}`} onClick={() => { setOpen(x => x === key ? null : key); setWeeklySection(null); setSummaryAllRows(false); }}>
               <span className="be-toggle-arrow" aria-hidden="true">{open === key ? '⌄' : '›'}</span>
               <span className="be-overview-section-icon" aria-hidden="true"><BosseFinanceIcon name={icon} size={23}/></span>
               <span className="be-overview-section-titles"><strong>{label}</strong><small>{description}</small></span>
               <span className="be-overview-section-total">{key === 'ingresos' ? moneyDisplay(total) : key === 'egresos' ? moneyDisplay(expense) : key === 'cambiario' ? moneyDisplay(summary.resultado_cambiario) : key === 'socios' ? `${socios.length} socios` : key === 'prenomina' ? moneyDisplay(comparacionNomina.prenomina_referencia) : key === 'movimientos' ? `${movements.length} registros` : key === 'rentabilidad' ? moneyDisplay(gm) : 'Ver evolución'}</span>
             </button><span className="be-accordion-action"><ExportButtons section={key} disabled={hide || !analisis} onExport={exportSection}/></span></div>
-            {open === key && <div className="be-overview-section-body" id={`be-detail-${key}`}>{content[key]}{key !== 'ingresos' && key !== 'egresos' && <div className="be-section-after"><button type="button" onClick={() => seeSummaryInExplorer('movimientos')}>Consultar movimientos del periodo →</button></div>}</div>}
+            {open === key && <div className="be-overview-section-body" id={`be-detail-${key}`}>
+              {sectionWeeks?.length>1 && <div className="be-section-after" style={{display:'flex',justifyContent:'flex-end',gap:8,margin:'0 0 10px'}}>
+                <button type="button" aria-expanded={weeklySection===key} aria-controls={`be-week-${key}`} onClick={()=>setWeeklySection(v=>v===key?null:key)}>{weeklySection===key?'Ocultar semanas −':'Por semana +'}</button>
+              </div>}
+              {weeklySection===key && sectionWeeks?.length>1 ? <div id={`be-week-${key}`}>
+                <ResumenSemanalSeccion key={`${key}-${negocioId}-${scopeRange.from}-${scopeRange.to}`} section={key} weeks={sectionWeeks} baseAnalysis={baseAnalysis} negocioId={negocioId} from={scopeRange.from} to={scopeRange.to} activeFrom={fechaInicio} activeTo={fechaFin} hide={hide} moneyDisplay={moneyDisplay} onView={(from,to)=>{setWeeklySection(null);applyWeeklyRange(from,to);}}/>
+                {drilling && <div className="be-section-after"><button type="button" onClick={()=>{setWeeklySection(null);returnScope();}}>← Volver al consolidado</button></div>}
+              </div> : <>{content[key]}{key !== 'ingresos' && key !== 'egresos' && <div className="be-section-after"><button type="button" onClick={() => seeSummaryInExplorer('movimientos')}>Consultar movimientos del periodo →</button></div>}</>}
+            </div>}
           </section>)}</div>
         </main>
         <SummaryInsights analisis={analisis} fechaInicio={fechaInicio} fechaFin={fechaFin} moneyDisplay={moneyDisplay} hide={hide} onExplore={summaryOpen} onDetailed={() => seeSummaryInExplorer('movimientos')}/>
       </div>
       <div className="be-insight-bar"><div><strong className="be-inline-icon"><BosseFinanceIcon name="sparkles" size={22}/> BorderBro · Lectura del periodo</strong><p>Consulta diagnósticos, explicaciones y evidencia sin salir de Análisis Financiero.</p></div><button type="button" onClick={() => changeSection('borderbro')}>Ver diagnóstico →</button></div>
     </>}
-    {activeSection === 'explorar' && <BosseFinanceExplorer
+    {currentReady && activeSection === 'explorar' && <BosseFinanceExplorer grouping={grouping}
       rows={movements} filteredRows={exploreFiltered} filters={exploreFilters}
       onFiltersChange={setExploreFilters} onReset={() => { setExploreFilters({ ...EMPTY_EXPLORER_FILTERS }); setSelected(null); }}
       hide={hide} selected={selected} onOpen={setSelected} onClose={() => setSelected(null)}
@@ -715,7 +973,8 @@ export default function BosseFinanceEditorial({
       }}
       detailSlot={<DetailsDrawer key={selected?.key || 'none'} record={selected} resumen={summary} inline hide={hide} onClose={() => setSelected(null)}/>}
     />}
-    {activeSection === 'graficas' && <BosseFinanceCharts
+    {currentReady && activeSection === 'graficas' && crossPanel}
+    {currentReady && activeSection === 'graficas' && <BosseFinanceCharts key={`${negocioId}-${fechaInicio}-${fechaFin}`}
       chart={chart} rows={movements} resumen={summary}
       fechaInicio={fechaInicio} fechaFin={fechaFin} agrupacion={granularity}
       onAgrupacionChange={setGranularity} dimension={chartDimension} onDimensionChange={setChartDimension}
@@ -729,7 +988,7 @@ export default function BosseFinanceEditorial({
       onLoadView={saved => { setGranularity(saved.granularity); setChartDimension(saved.chartDimension || saved.granularity || 'semana'); setChartMetric(saved.chartMetric);
         setChartStyle(saved.chartStyle); resetFilters(); }} hide={hide}
     />}
-    {activeSection === 'borderbro' && <BosseFinanceBorderBro
+    {currentReady && activeSection === 'borderbro' && <BosseFinanceBorderBro
       analisis={analisis} movements={movements} hide={hide}
       fechaInicio={fechaInicio} fechaFin={fechaFin} negocioNombre={negocioNombre}
       onOpenRecord={setSelected} onExploreExact={exploreExactEvidence}
@@ -737,6 +996,6 @@ export default function BosseFinanceEditorial({
       borderBroAbierto={borderBroAbierto} onBorderBro={onBorderBro} chat={chat}
     />}
     {activeSection !== 'resumen' && <div className="be-footer-links"><button type="button" onClick={() => changeSection('resumen')}><BosseFinanceIcon name="back" size={16}/> Volver a Resumen</button></div>}
-    <DetailsDrawer key={selected?.key || "none"} record={activeSection === 'explorar' ? null : selected} resumen={summary} hide={hide} onClose={() => setSelected(null)}/>
+    <DetailsDrawer key={selected?.key || "none"} record={!currentReady || activeSection === 'explorar' ? null : selected} resumen={summary} hide={hide} onClose={() => setSelected(null)}/>
   </div>;
 }

@@ -1,7 +1,40 @@
-node_modules
+
+# Dependencias
+node_modules/
+
+# Compilaciones
+build/
+dist/
+coverage/
+
+# Cache y archivos temporales
+.cache/
+*.log
+*.tmp
+*.bak*
+desktop.ini
+.DS_Store
+Thumbs.db
+
+# Variables de entorno
 .env
+.env.*
+!.env.example
+
+# Credenciales
 token.json
 credentials.json
 credentialsold.json
-uploads
-desktop.ini
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Archivos de usuarios
+uploads/
+
+# Respaldos
+backups/
+*.zip
+*.dump
+server-diff.txt

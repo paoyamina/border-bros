@@ -9,12 +9,12 @@ const rows = [
   { key: 'I4', fecha: '2026-11-13', type: 'Ingreso', folio: 'CORTE-4', concepto: 'Venta', categoria: 'Corte de caja', monto: 900 }
 ];
 
-test('semanas viernes-jueves, acotadas al periodo consultado', () => {
-  expect(rangoDeGrafica('2026-11-06', 'semana', '2026-11-07', '2026-11-30')).toEqual(['2026-11-07','2026-11-12']);
+test('semanas jueves-miércoles, acotadas al periodo consultado', () => {
+  expect(rangoDeGrafica('2026-11-05', 'semana', '2026-11-07', '2026-11-30')).toEqual(['2026-11-07','2026-11-11']);
 });
 
 test('rango mensual y anual', () => {
-  expect(rangoDeGrafica('2028-02', 'mes', '2028-01-01', '2028-12-31')).toEqual(['2028-02-01','2028-02-29']);
+  expect(rangoDeGrafica('2028-02', 'mes', '2028-01-01', '2028-12-31')).toEqual(['2028-02-03','2028-03-01']);
   expect(rangoDeGrafica('2026', 'anio', '2026-10-01', '2026-11-12')).toEqual(['2026-10-01','2026-11-12']);
 });
 

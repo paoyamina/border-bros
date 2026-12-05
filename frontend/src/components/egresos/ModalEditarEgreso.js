@@ -1,3 +1,4 @@
+import {useSaveGuard} from '../../utils/borderUX';
 import React, { useEffect, useState } from "react";
 
 const formularioInicial = {
@@ -55,7 +56,7 @@ function ModalEditarEgreso({
   onGuardar,
 }) {
   const [formulario, setFormulario] = useState(formularioInicial);
-  const [guardando, setGuardando] = useState(false);
+  const {busy:guardando,begin,end}=useSaveGuard();
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -172,7 +173,7 @@ function ModalEditarEgreso({
       return;
     }
 
-    setGuardando(true);
+    if(!begin())return;
     setError("");
 
     try {
@@ -198,7 +199,7 @@ function ModalEditarEgreso({
           "No fue posible guardar los cambios."
       );
     } finally {
-      setGuardando(false);
+      end();
     }
   };
 

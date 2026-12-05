@@ -1,11 +1,16 @@
+import {notify,useListMemory,useListScroll,orderRows} from '../../utils/borderUX';
+import {QueryState,ListOrder} from '../BorderUX';
+import {financialDate} from '../../utils/financialDate';
+import {financialWeek,financialMonthKey,firstThursday} from '../../utils/financialWeek';
 import { apiFetch } from '../../config/api';
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import API_BASE_URL from "../../config/api";
 import TablaCortes from "./TablaCortes";
 import ModalDetalleCorte from "./ModalDetalleCorte";
 
 function GestionCortes({
   usuarioActivo,
+  usuarioId,
   rol,
   negocioId,
   onSeleccionarTipo,
@@ -13,7 +18,8 @@ function GestionCortes({
   onEditarCorte,
 }) {
   const [cortes, setCortes] = useState([]);
-  const [cargando, setCargando] = useState(false);
+  const [operadores, setOperadores] = useState([]);
+  const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
   const filtrosIniciales = {
   fecha_inicio: "",
@@ -25,11 +31,17 @@ function GestionCortes({
   diferencia_max: "",
   venta_min: "",
   venta_max: "",
+  cuadre: "",
+  metodo: "",
 };
 
-const [filtros, setFiltros] = useState(filtrosIniciales);
-const [filtrosAplicados, setFiltrosAplicados] =
-  useState(filtrosIniciales);
+const memory=useListMemory(`${usuarioId}:${negocioId}:${rol}:cortes`,filtrosIniciales);
+const {draft:filtros,setDraft:setFiltros,applied:filtrosAplicados,setApplied:setFiltrosAplicados,sort,setSort}=memory;
+const [consultado,setConsultado]=useState(false);
+const requestSequence=useRef(0);
+useEffect(()=>()=>{requestSequence.current++;},[]);
+const ordenados=orderRows(cortes,sort,'venta_ticket');
+
   const [detalleAbierto, setDetalleAbierto] = useState(false);
 const [corteSeleccionado, setCorteSeleccionado] = useState(null);
 
@@ -85,9 +97,9 @@ const cancelarCorte = async (corte) => {
 
     await cargarCortes();
 
-    alert("✅ Corte cancelado.");
+    notify("✅ Corte cancelado.", 'success');
   } catch (error) {
-    alert(error.message);
+    notify(error.message, 'error');
   }
 };
 
@@ -114,13 +126,14 @@ const reactivarCorte = async (corte) => {
 
     await cargarCortes();
 
-    alert("✅ Corte reactivado.");
+    notify("✅ Corte reactivado.", 'success');
   } catch (error) {
-    alert(error.message);
+    notify(error.message, 'error');
   }
 };
 
 const cargarCortes = useCallback(async () => {
+  const request=++requestSequence.current;
   if (!negocioId) return;
 
   try {
@@ -165,7 +178,17 @@ const cargarCortes = useCallback(async () => {
       );
     }
 
+    if(request!==requestSequence.current)return;
     let cortesFiltrados = resultado.cortes || [];
+    setOperadores(prev=>[...new Set([...prev,...cortesFiltrados.map(c=>c.usuario_nombre).filter(Boolean)])].sort());
+    if(filtrosAplicados.cuadre)cortesFiltrados=cortesFiltrados.filter(c=>{
+      const d=Number(c.diferencia||0);
+      return filtrosAplicados.cuadre==='cuadrado'?Math.abs(d)<0.005:filtrosAplicados.cuadre==='faltante'?d>=0.005:d<=-0.005;
+    });
+    if(filtrosAplicados.metodo)cortesFiltrados=cortesFiltrados.filter(c=>{
+      const m=filtrosAplicados.metodo;
+      return m==='MXN'?Number(c.total_efectivo_mxn||0)>0:m==='USD'?Number(c.total_efectivo_usd||0)>0:Number(c.total_tarjetas||0)>0;
+    });
 
     if (filtrosAplicados.operador.trim()) {
       const operadorBuscado =
@@ -219,15 +242,20 @@ const cargarCortes = useCallback(async () => {
     }
 
     setCortes(cortesFiltrados);
+    setConsultado(true);
   } catch (error) {
+    if(request!==requestSequence.current)return;
     console.error(error);
     setError(error.message);
+    setCortes([]);
   } finally {
-    setCargando(false);
+    if(request===requestSequence.current)setCargando(false);
   }
 }, [negocioId, filtrosAplicados]);
 
 const buscarCortes = () => {
+  if(filtros.fecha_inicio&&filtros.fecha_fin&&filtros.fecha_inicio>filtros.fecha_fin){notify('La fecha inicial debe ser anterior a la final.', 'warning');return;}
+  for(const [a,b] of [['diferencia_min','diferencia_max'],['venta_min','venta_max']])if(filtros[a]!==''&&filtros[b]!==''&&Number(filtros[a])>Number(filtros[b])){notify('El importe mínimo no puede superar el máximo.', 'warning');return;}
   setFiltrosAplicados({ ...filtros });
 };
 
@@ -240,6 +268,7 @@ useEffect(() => {
   cargarCortes();
 }, [cargarCortes]);
 
+    useListScroll(memory,consultado && !cargando && !error);
     return (
     <div
       style={{
@@ -368,8 +397,7 @@ useEffect(() => {
       whiteSpace: "nowrap",
     }}
   >
-    {cortes.length}{" "}
-    {cortes.length === 1 ? "corte" : "cortes"}
+    {cargando ? "Consultando…" : error ? "Sin datos disponibles" : `${cortes.length} ${cortes.length===1?"corte":"cortes"}`}
   </div>
 </div>
 
@@ -390,6 +418,16 @@ useEffect(() => {
       gap: "12px",
     }}
   >
+    <div><label style={estiloEtiquetaFiltro}>Periodo</label><select style={estiloInputFiltro} value="" onChange={e=>{
+      const v=e.target.value,hoy=financialDate();let desde='',hasta='';
+      if(v==='hoy')desde=hasta=hoy;
+      if(v==='ayer'){const d=new Date(hoy+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);desde=hasta=d.toISOString().slice(0,10);}
+      if(v==='semana'){const w=financialWeek(hoy);desde=w.inicio;hasta=w.fin;}
+      if(v==='mes'){const [y,m]=financialMonthKey(hoy).split('-').map(Number);desde=firstThursday(y,m-1);const d=new Date(firstThursday(y,m)+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);hasta=d.toISOString().slice(0,10);}
+      setFiltros(f=>({...f,fecha_inicio:desde,fecha_fin:hasta}));
+    }}><option value="" disabled>Selecciona periodo</option><option value="todos">Todos</option><option value="hoy">Hoy</option><option value="ayer">Ayer</option><option value="semana">Semana financiera</option><option value="mes">Mes financiero</option></select></div>
+    <div><label style={estiloEtiquetaFiltro}>Cuadre</label><select style={estiloInputFiltro} value={filtros.cuadre} onChange={e=>setFiltros({...filtros,cuadre:e.target.value})}><option value="">Todos</option><option value="cuadrado">Cuadrados</option><option value="faltante">Faltantes</option><option value="sobrante">Sobrantes</option></select></div>
+    <div><label style={estiloEtiquetaFiltro}>Método de ingreso</label><select style={estiloInputFiltro} value={filtros.metodo} onChange={e=>setFiltros({...filtros,metodo:e.target.value})}><option value="">Todos</option><option value="MXN">Efectivo MXN</option><option value="USD">Efectivo USD</option><option value="tarjetas">Tarjetas (incluye plataforma)</option></select></div>
     <div>
       <label style={estiloEtiquetaFiltro}>Fecha inicial</label>
       <input
@@ -440,7 +478,7 @@ useEffect(() => {
       <label style={estiloEtiquetaFiltro}>Operador</label>
       <input
         type="text"
-        placeholder="Buscar operador"
+        placeholder="Buscar operador" list="bosse-operadores-corte"
         value={filtros.operador}
         onChange={(e) =>
           setFiltros({
@@ -450,6 +488,7 @@ useEffect(() => {
         }
         style={estiloInputFiltro}
       />
+      <datalist id="bosse-operadores-corte">{operadores.map(o=><option key={o} value={o}/>)}</datalist>
     </div>
 
     <div>
@@ -578,25 +617,16 @@ useEffect(() => {
   </div>
 </div>
 
-          {error && (
-            <div
-              style={{
-                marginBottom: 15,
-                color: "#b00020",
-              }}
-            >
-              {error}
-            </div>
-          )}
-
+          <QueryState loading={cargando} error={error} empty={consultado && !cortes.length} label="cortes" onRetry={cargarCortes} onClear={limpiarFiltros}/>
+          {!cargando && !error && cortes.length>0 && <><ListOrder value={sort} onChange={setSort}/>
           <TablaCortes
-  cortes={cortes}
+  cortes={ordenados}
   cargando={cargando}
   onVer={verDetalle}
   onEditar={onEditarCorte}
   onCancelar={cancelarCorte}
   onReactivar={reactivarCorte}
-/>
+/></>}
         </div>
       </div>
 
